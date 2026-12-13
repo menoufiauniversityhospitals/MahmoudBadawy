@@ -11,6 +11,11 @@ const $=id=>document.getElementById(id);
 document.body.insertAdjacentHTML('afterbegin','<div style="background:#fff3cd;color:#14262b;text-align:center;padding:7px 10px;font-weight:bold;border-bottom:1px solid #e0c36a">مسئول أطباء الامتياز: أ/ محمود بدوى <a href="tel:01094472049" dir="ltr">01094472049</a></div>');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const digits=s=>String(s??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
+// receipt numbers compared without spaces, case, or leading zeros
+const norm=v=>digits(v).replace(/\s+/g,'').toLowerCase().replace(/^0+(?=.)/,'');
+const isOrder=v=>/[أا]مر دفع/.test(String(v||''));
+// the month after the latest one that already has a receipt (or request); this month if none
+const nextPayMonth=(pays,reqs=[])=>{const ks=[...Object.keys(pays||{}),...reqs.map(r=>r.month)].filter(Boolean).sort();return ks.length?addMonth(ks[ks.length-1],1):thisMonth()};
 const money=n=>Number(n||0).toLocaleString('en-US');
 const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
@@ -117,8 +122,8 @@ async function studentStart(sid){
     }
     if(tab==='pay'){
       const reqs=await all(db.collection('requests').where('sid','==',sid));
-      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${thisMonth()}"></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>المبلغ<input type="number" id="pa" value="${s.fee||''}"></label>
-      ${btn('إرسال للتأكيد',async()=>{const month=$('pm').value,receipt=digits($('pr').value),date=$('pd').value,amount=+$('pa').value;if(!month||!receipt||!date||!(amount>0))return alert('املا كل الخانات.');if(s.fee&&amount!==s.fee)return alert('المبلغ المطلوب '+money(s.fee));if(s.pays?.[month]||reqs.some(r=>r.month===month&&r.status==='pending'))return alert('الشهر ده متسجل أو مستني التأكيد.');await db.collection('requests').add({sid,name:s.name,month,receipt,date,amount,status:'pending'});await go('pay')},'p')}`)
+      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${nextPayMonth(s.pays,reqs.filter(r=>r.status!=='no'))}"></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>المبلغ<input type="number" id="pa" value="${s.fee||''}"></label>
+      ${btn('إرسال للتأكيد',async()=>{const month=$('pm').value,receipt=digits($('pr').value),date=$('pd').value,amount=+$('pa').value;if(!month||!receipt||!date||!(amount>0))return alert('املا كل الخانات.');if(s.fee&&amount!==s.fee)return alert('المبلغ المطلوب '+money(s.fee));if(s.pays?.[month]||reqs.some(r=>r.month===month&&r.status==='pending'))return alert('الشهر ده متسجل أو مستني التأكيد.');if(!isOrder(receipt)&&(Object.values(s.pays||{}).some(p=>norm(p.receipt)===norm(receipt))||reqs.some(r=>r.status!=='no'&&norm(r.receipt)===norm(receipt))))return alert('رقم الوصل ده متسجل قبل كده. راجعي الرقم.');await db.collection('requests').add({sid,name:s.name,month,receipt,date,amount,status:'pending'});await go('pay')},'p')}`)
       +card('إيصالاتي',table(['الشهر','الوصل','المبلغ','الحالة'],[...reqs.map(r=>[r.month,esc(r.receipt),money(r.amount),r.status==='no'?'<span class="warn">مرفوض: '+esc(r.reason)+'</span>':'مستني التأكيد']),...Object.entries(s.pays||{}).sort().reverse().map(([k,p])=>[k,esc(p.receipt),money(p.amount),'متأكد ✓'])]));
     }
     if(tab==='rot')m.innerHTML=card('الروتيشنات',table(['الروتيشن','من','إلى'],(s.rotations||[]).map(r=>[esc(r.name),dmy(r.start),dmy(r.end)])));
@@ -157,6 +162,15 @@ const page=(tab,html)=>{shell('لوحة الأدمن',TABS(),tab);$('m').innerHT
 const saveStudent=async s=>{const{id,...d}=s;await db.collection('students').doc(id).set(d)};
 const saveLists=()=>db.collection('meta').doc('lists').set({unis:L.unis,rots:L.rots});
 const active=()=>S.filter(s=>!s.evacuated);
+// where is this receipt number already used? returns a description, or '' if free ("أمر دفع" is not a number, so it can repeat)
+const dupReceipt=(receipt,skip={})=>{
+  if(!String(receipt||'').trim()||isOrder(receipt))return'';const k=norm(receipt);
+  for(const s of S){const pays=s.id===skip.sid&&skip.pays?skip.pays:(s.pays||{});
+    for(const[m,p] of Object.entries(pays))if(norm(p.receipt)===k&&!(s.id===skip.sid&&m===skip.month))return'الطالب '+s.name+' (شهر '+m+')'}
+  if(!skip.noPending){const q=R.find(x=>x.id!==skip.reqId&&norm(x.receipt)===k);if(q)return'طلب مستني التأكيد للطالب '+(S.find(s=>s.id===q.sid)?.name||q.name)}
+  return''};
+// receipt numbers that are used more than once among saved payments
+const dupList=()=>{const m=new Map();for(const s of S)for(const[mo,p] of Object.entries(s.pays||{})){if(!String(p.receipt||'').trim()||isOrder(p.receipt))continue;const k=norm(p.receipt);if(!m.has(k))m.set(k,[]);m.get(k).push({s,mo,p})}return[...m.values()].filter(a=>a.length>1)};
 const exempt=s=>Object.values(s.pays||{}).some(p=>/[أا]مر دفع/.test(p.receipt||''));
 const inTraining=(s,m)=>s.start&&s.start.slice(0,7)<=m&&(!s.end||s.end.slice(0,7)>=m);
 const unpaid=m=>active().filter(s=>inTraining(s,m)&&!s.pays?.[m]&&!exempt(s));
@@ -166,7 +180,7 @@ const stOf=s=>s.status||(s.evacuated?'evacuated':'active');
 const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>active().filter(s=>s.end&&s.end<today());
 function home(){
-  page('home',()=>`<div class="row">${[['إيصالات مستنية',R.length,requests],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  page('home',()=>`<div class="row">${[['إيصالات مستنية',R.length,requests],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['أرقام إيصالات مكررة',dupList().length,()=>report('dups')]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +card('انتهى تدريبهم',table(['الطالب','النهاية',''],ended().map(s=>[esc(s.name),dmy(s.end),btn('فتح ملفه',()=>edit(s))])))
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. روح لـ"الحسابات" واستورد بيانات البرنامج القديم.</p>')));
 }
@@ -222,9 +236,12 @@ async function edit(student){
       <label>ملحوظات (إنت بس اللي تشوفها)<textarea id="f_note">${esc(note?.text||'')}</textarea></label>`)
     +card('الروتيشنات',s.rotations.map((r,i)=>`<div class="row"><select id="rn${i}">${opts([...new Set([...L.rots,r.name])],r.name)}</select><input type="date" id="rs${i}" value="${r.start}"><input type="date" id="re${i}" value="${r.end}">${btn('✕',()=>{read();s.rotations.splice(i,1);draw()},'d')}</div>`).join('')
       +`<div class="row">${btn('＋ دورة',()=>{read();s.rotations.push({name:L.rots[0],start:'',end:''});draw()})}<label>أول روتيشن<select id="first">${opts(s.system==='old'?OLD:s.year===2?Y2:Y1,'')}</select></label>${btn('توزيع تلقائي من تاريخ البداية',()=>{const first=$('first').value;read();if(!s.start)return alert('حدد بداية التدريب.');generate(s,first);draw()})}</div>`)
-    +card('المدفوعات',table(['الشهر','الوصل','التاريخ','المبلغ',''],Object.entries(s.pays).sort().map(([k,p])=>[k,esc(p.receipt),dmy(p.date),money(p.amount),btn('حذف',()=>{if(confirm('حذف إيصال '+k+'؟')){read();delete s.pays[k];draw()}},'d')]))
-      +`<div class="row"><label>الشهر<input type="month" id="am" value="${thisMonth()}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label>
-      ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');if(s.pays[m])return alert('الشهر متسجل.');if(s.fee&&amount!==s.fee&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;if(!$('ak').value&&S.some(x=>x.id!==s.id&&Object.values(x.pays||{}).some(p=>p.receipt===receipt))&&!confirm('رقم الوصل مستخدم لطالب تاني. تكمل؟'))return;s.fee=s.fee||amount;s.pays[m]={receipt,date,amount};draw()})}</div><p>اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
+    +card('المدفوعات',table(['الشهر','الوصل','التاريخ','المبلغ',''],Object.entries(s.pays).sort().map(([k,p])=>[k,esc(p.receipt),dmy(p.date),money(p.amount),btn('حذف',()=>{if(!confirm('حذف إيصال '+k+'؟'))return;read();
+        const later=[];for(let m=addMonth(k,1);s.pays[m];m=addMonth(m,1))later.push(m);delete s.pays[k];
+        if(later.length&&confirm('فيه '+later.length+' إيصال بعد الشهر ده ('+later[0]+(later.length>1?' … '+later[later.length-1]:'')+').\nترحيلهم كل واحد شهر لورا عشان ياخدوا مكانه؟\nموافق = ترحيل · إلغاء = حذف بس')){let prev=k;for(const m of later){s.pays[prev]=s.pays[m];prev=m}delete s.pays[prev]}
+        draw()},'d')]))
+      +`<div class="row"><label>الشهر<input type="month" id="am" value="${nextPayMonth(s.pays)}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label>
+      ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');if(s.pays[m])return alert('الشهر متسجل.');if(s.fee&&amount!==s.fee&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;{const d=dupReceipt(receipt,{sid:s.id,pays:s.pays});if(d)return alert('رقم الوصل '+receipt+' متسجل قبل كده عند '+d+'. مينفعش يتكرر.')}s.fee=s.fee||amount;s.pays[m]={receipt,date,amount};draw()})}</div><p>اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsOf(s).length?table(['الشهر','غياب صباحي','غياب نبطشيات'],monthsOf(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<select id="dutym">${opts(dutyMonths(),dmon)}</select></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
     +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
@@ -244,11 +261,11 @@ function requests(){
   const done=async(r,ok)=>{
     const s=S.find(x=>x.id===r.sid);
     if(ok){if(!s)return alert('الطالب غير موجود.');Object.assign(s,await one('students',s.id));if(s.pays?.[r.month])return alert('الشهر ده متسجل له إيصال بالفعل. ارفض الطلب.');
-      if(S.some(x=>x.id!==s.id&&Object.values(x.pays||{}).some(p=>p.receipt===r.receipt))&&!confirm('رقم الوصل مستخدم لطالب تاني. تأكد؟'))return;
+      {const d=dupReceipt(r.receipt,{reqId:r.id,noPending:true});if(d)return alert('رقم الوصل '+r.receipt+' متسجل قبل كده عند '+d+'. مينفعش يتأكد، ارفضي الطلب.')}
       s.pays=s.pays||{};s.pays[r.month]={receipt:r.receipt,date:r.date,amount:r.amount};s.fee=s.fee||r.amount;await saveStudent(s);await db.collection('requests').doc(r.id).delete()}
     else{const reason=prompt('سبب الرفض:');if(!reason)return;await db.collection('requests').doc(r.id).update({status:'no',reason})}
     R=R.filter(x=>x.id!==r.id);requests()};
-  page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطالب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(r.month),esc(r.receipt),dmy(r.date),money(r.amount)+(s?.fee&&s.fee!==r.amount?' <span class="warn">(المطلوب '+money(s.fee)+')</span>':''),btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
+  page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطالب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(r.month),esc(r.receipt)+(dupReceipt(r.receipt,{reqId:r.id})?' <span class="warn">(رقم مكرر: '+esc(dupReceipt(r.receipt,{reqId:r.id}))+')</span>':''),dmy(r.date),money(r.amount)+(s?.fee&&s.fee!==r.amount?' <span class="warn">(المطلوب '+money(s.fee)+')</span>':''),btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
 }
 async function absences(month=thisMonth()){
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
@@ -362,6 +379,32 @@ function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>prin
   const q=v=>{v=v.trim();if(/^0\d+$/.test(v))return'="'+v+'"';if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
   const rows=[...document.querySelectorAll('#m table tr')].map(tr=>[...tr.cells].filter(c=>!c.querySelector('button')).map(c=>q(c.textContent)).join(','));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\r\n')],{type:'text/csv'}));a.download='export-'+today()+'.csv';a.click()})}</div>`}
+// absence limits: 2 days a month, so a 2-month rotation allows 4 and a 3-month rotation 6. Count = morning + duty absences.
+const ABS_PER_MONTH=2;
+// monthly = the monthly absence docs {sid,month,am,duty}; daily = the dated absence docs {sid,date,kind}
+function absOver(students,month,monthly,daily){
+  const M={},D={},lastDay=m=>{const[y,x]=m.split('-').map(Number);return m+'-'+pad(new Date(y,x,0).getDate())};
+  monthly.forEach(x=>{(M[x.sid]=M[x.sid]||{})[x.month]=x});daily.forEach(x=>{if(x.date)(D[x.sid]=D[x.sid]||[]).push(x)});
+  const cnt=a=>({am:a.filter(x=>x.kind!=='duty').length,duty:a.filter(x=>x.kind==='duty').length}),num=x=>({am:+x.am||0,duty:+x.duty||0});
+  const mFirst=month+'-01',mLast=lastDay(month),out=[];
+  const days=(a,b)=>Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/864e5)+1;
+  for(const s of students){const dm=D[s.id]||[],mm=M[s.id]||{},rots=(s.rotations||[]).filter(r=>r.start&&r.end);
+    const inMonth=x=>x.date.slice(0,7)===month;
+    // 1) the selected month: the monthly figure wins if it was entered, otherwise count the dated records
+    const mo=mm[month]?num(mm[month]):cnt(dm.filter(inMonth));
+    if(mo.am+mo.duty>ABS_PER_MONTH)out.push({s,type:'شهر',label:month,am:mo.am,duty:mo.duty,limit:ABS_PER_MONTH});
+    // the rotation that holds most of a month (used when only a monthly figure exists and the month is split between two rotations)
+    const dominant=m=>{let best=null,bd=0;for(const r of rots){const a=r.start>m+'-01'?r.start:m+'-01',b=r.end<lastDay(m)?r.end:lastDay(m),d=a<=b?days(a,b):0;if(d>bd){bd=d;best=r}}return best};
+    // 2) rotations that overlap the selected month, counted from their start up to the end of that month
+    for(const r of rots.filter(r=>r.start<=mLast&&r.end>=mFirst)){
+      const end=r.end<mLast?r.end:mLast;let am=0,duty=0;
+      for(let m=r.start.slice(0,7);m<=end.slice(0,7);m=addMonth(m,1)){
+        const full=m+'-01'>=r.start&&lastDay(m)<=end,anyD=dm.some(x=>x.date.slice(0,7)===m);
+        const c=mm[m]&&full?num(mm[m]):mm[m]&&!anyD?(dominant(m)===r?num(mm[m]):{am:0,duty:0}):cnt(dm.filter(x=>x.date.slice(0,7)===m&&x.date>=r.start&&x.date<=end));
+        am+=c.am;duty+=c.duty}
+      const n=Math.max(1,Math.round(days(r.start,r.end)/30.44)),limit=ABS_PER_MONTH*n;
+      if(am+duty>limit)out.push({s,type:'روتيشن',label:r.name+' ('+dmy(r.start)+' ← '+dmy(r.end)+')',am,duty,limit,n})}}
+  return out}
 async function report(kind='unpaid',month=thisMonth(),uni='',status=''){
   const inUni=s=>!uni||s?.uni===uni;
   const duties=kind==='duty'?await all(db.collection('duties').where('month','==',month)):[];
@@ -373,8 +416,16 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status=''){
   if(kind==='all'){head=['الاسم','الجامعة','البداية','النهاية'];rows=list.map(s=>[esc(s.name),esc(s.uni),dmy(s.start),dmy(s.end)])}
   if(kind==='rot'){head=['الروتيشن','الاسم','الجامعة','من','إلى'];rows=list.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.start.slice(0,7)<=month&&r.end.slice(0,7)>=month).map(r=>[esc(r.name),esc(s.name),esc(s.uni),dmy(r.start),dmy(r.end)])).sort((a,b)=>a[0].localeCompare(b[0],'ar'))}
   if(kind==='status'){head=['الاسم','الجامعة','الموبايل','الحالة'];const base=S.filter(inUni);rows=base.filter(s=>!status||stOf(s)===status).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),stName(s)]);foot='<b>'+STATUS.map(([k,l])=>l+': '+base.filter(s=>stOf(s)===k).length).join(' · ')+'</b>'}
+  if(kind==='dups'){head=['رقم الوصل','الطالب','الجامعة','الشهر','التاريخ','المبلغ',''];const g=dupList().map(a=>a.filter(x=>inUni(x.s))).filter(a=>a.length);
+    rows=g.flatMap(a=>a.map(x=>[esc(x.p.receipt),esc(x.s.name),esc(x.s.uni),x.mo,dmy(x.p.date),money(x.p.amount),btn('فتح',()=>edit(x.s))]));foot='<b>عدد الأرقام المكررة: '+g.length+'</b>'}
+  if(kind==='abslimit'){head=['الطالب','الجامعة','الموبايل','الحالة','النوع','التفاصيل','صباحي','نبطشيات','الإجمالي','الحد',''];
+    const sts=active().filter(inUni).sort(by),lo=sts.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
+    const[mon,day]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
+    const out=absOver(sts,month,mon,day);
+    rows=out.map(o=>[esc(o.s.name),esc(o.s.uni),esc(o.s.phone),stName(o.s),o.type,esc(o.label),o.am,o.duty,'<b class="warn">'+(o.am+o.duty)+'</b>',o.limit+(o.n?' ('+o.n+' شهور)':''),btn('فتح',()=>edit(o.s))]);
+    foot='<b>حالات التجاوز: '+out.length+' · طلبة: '+new Set(out.map(o=>o.s.id)).size+'</b><p>الحد يومان في الشهر (روتيشن شهرين 4 أيام، 3 شهور 6 أيام). العدد = غياب صباحي + نبطشيات. الشهري لو اتكتب بيتاخد، وإلا بيتحسب من الغياب اليومي. الروتيشن محسوب من أوله لحد آخر الشهر المختار.</p>'}
   if(kind==='duty'){head=['التاريخ','النوع','الاسم','الروتيشن'];rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))).flatMap(d=>d.duties.map(x=>{const st=S.find(s=>s.id===d.sid);return[x.date,x.type==='mid'?'ميد':'مبيت',st?.name||'',rotAt(st?.rotations,x.date)]})).sort().map(([a,b,c,r])=>[dmy(a),b,esc(c),esc(r)])}
-  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['duty','كشف النبطشيات']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
+  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go}
 }
 function lists(){
