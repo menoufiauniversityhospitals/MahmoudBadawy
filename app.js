@@ -197,11 +197,11 @@ const active=()=>S.filter(s=>!s.evacuated);
 const dupReceipt=(receipt,skip={})=>{
   if(!String(receipt||'').trim()||isOrder(receipt))return'';const k=norm(receipt);
   for(const s of S){const pays=s.id===skip.sid&&skip.pays?skip.pays:(s.pays||{});
-    for(const[m,p] of Object.entries(pays))if(norm(p.receipt)===k&&!(s.id===skip.sid&&m===skip.month))return'الطالب '+s.name+' (شهر '+m+')'}
+    for(const[m,p] of Object.entries(pays))if(norm(p.receipt)===k&&!(s.id===skip.sid&&m===skip.month)&&!(skip.allowPart&&s.id===skip.sid&&p.part))return'الطالب '+s.name+' (شهر '+m+')'}
   if(!skip.noPending){const q=R.find(x=>x.id!==skip.reqId&&norm(x.receipt)===k);if(q)return'طلب مستني التأكيد للطالب '+(S.find(s=>s.id===q.sid)?.name||q.name)}
   return''};
 // receipt numbers that are used more than once among saved payments
-const dupList=()=>{const m=new Map();for(const s of S)for(const[mo,p] of Object.entries(s.pays||{})){if(!String(p.receipt||'').trim()||isOrder(p.receipt))continue;const k=norm(p.receipt);if(!m.has(k))m.set(k,[]);m.get(k).push({s,mo,p})}return[...m.values()].filter(a=>a.length>1)};
+const dupList=()=>{const m=new Map();for(const s of S)for(const[mo,p] of Object.entries(s.pays||{})){if(!String(p.receipt||'').trim()||isOrder(p.receipt))continue;const k=norm(p.receipt);if(!m.has(k))m.set(k,[]);m.get(k).push({s,mo,p})}return[...m.values()].map(a=>a.filter((x,i)=>!x.p.part||!a.slice(0,i).some(y=>y.s.id===x.s.id&&y.p.part))).filter(a=>a.length>1)};
 const exempt=s=>Object.values(s.pays||{}).some(p=>/[أا]مر دفع/.test(p.receipt||''));
 const inTraining=(s,m)=>s.start&&s.start.slice(0,7)<=m&&(!s.end||s.end.slice(0,7)>=m);
 const unpaid=m=>active().filter(s=>inTraining(s,m)&&!s.pays?.[m]&&!exempt(s));
@@ -236,7 +236,7 @@ async function edit(student){
   const save=async()=>{
     read();if(!s.name)return alert('اكتب الاسم.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
-    for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
+    for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m,allowPart:true});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
     await Promise.all([saveStudent(s),db.collection('notes').doc(s.id).set({text:$('f_note').value})]);
     const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;
     let msg='تم الحفظ ✓';
@@ -273,7 +273,13 @@ async function edit(student){
         if(later.length){let prev=k;for(const m of later){s.pays[prev]=s.pays[m];prev=m}delete s.pays[prev]}
         draw()},'d')]))
       +`<div class="row"><label>الشهر<input type="month" id="am" value="${nextPayMonth(s.pays)}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label>
-      ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');if(s.pays[m])return alert('الشهر متسجل.');if(s.fee&&amount!==s.fee&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;{const d=dupReceipt(receipt,{sid:s.id,pays:s.pays});if(d)return alert('رقم الوصل '+receipt+' متسجل قبل كده عند '+d+'. مينفعش يتكرر.')}s.fee=s.fee||amount;s.pays[m]={receipt,date,amount};draw()})}</div><p>اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
+      ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');const f=+s.fee||0,n=f&&amount>f&&amount%f===0?Math.min(amount/f,12):1,ms=Array.from({length:n},(_,i)=>addMonth(m,i)),busy=ms.find(x=>s.pays[x]);
+        if(busy)return alert('الشهر '+busy+' متسجل.');
+        if(n===1&&f&&amount!==f&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;
+        if(n>1&&!confirm('الإيصال بمبلغ '+money(amount)+' يغطي '+n+' شهور من '+ms[0]+' إلى '+ms[n-1]+' ('+money(f)+' لكل شهر). تسجيله؟'))return;
+        {const d=dupReceipt(receipt,{sid:s.id,pays:s.pays});if(d)return alert('رقم الوصل '+receipt+' متسجل قبل كده عند '+d+'. مينفعش يتكرر.')}
+        if(n===1)s.fee=s.fee||amount;
+        ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:f,part:n}:{receipt,date,amount}});draw()})}</div><p>لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري (مثلًا ضعفه) بيتسجل تلقائيًا على شهور متتالية من الشهر المختار. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?table(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
     +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
