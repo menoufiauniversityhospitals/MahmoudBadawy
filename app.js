@@ -155,7 +155,10 @@ async function edit(student){
     read();if(!s.name)return alert('اكتب الاسم.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
     await saveStudent(s);await db.collection('notes').doc(s.id).set({text:$('f_note').value});
-    const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;alert('تم الحفظ ✓');return true};
+    const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;
+    let msg='تم الحفظ ✓';
+    if(s.fp&&s.loginFp!==s.fp){try{if(await makeAccount(s))msg+='\nتم عمل حساب للطالب. اليوزر: '+s.fp+' وكلمة السر: '+DEFAULT_PW}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). اعمله من صفحة الحسابات.'}}
+    alert(msg);return true};
   const draw=()=>{
     page('st',()=>card(esc(s.name||'طالب جديد'),`<div class="row">${F.map(([k,l,t])=>`<label>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(s[k]||'')}"></label>`).join('')}
       <label>الجامعة<select id="f_uni">${opts(['',...new Set([...L.unis,s.uni].filter(Boolean))],s.uni)}</select></label>
@@ -219,7 +222,7 @@ function lists(){
     const names=[...new Set([...L[key],...used()])].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ar'));
     return card(title,`<div class="row"><input id="new_${key}" placeholder="اسم جديد">${btn('إضافة',async()=>{const v=$('new_'+key).value.trim();if(!v)return;L[key]=[...new Set([...names,v])];await saveLists();lists()},'p')}</div>
     <div class="row"><label>دمج الاسم<select id="from_${key}">${opts(names,'')}</select></label><label>في الاسم<select id="to_${key}">${opts(names,'')}</select></label>${btn('دمج',async()=>{const a=$('from_'+key).value,b=$('to_'+key).value;if(a===b||!confirm('تغيير "'+a+'" إلى "'+b+'" عند كل الطلبة؟'))return;for(const s of S)if(rename(s,a,b))await saveStudent(s);L[key]=names.filter(x=>x!==a);await saveLists();lists()})}</div>`+table(['الاسم'],names.map(n=>[esc(n)])))};
-  page('list',()=>block('unis','الجامعات',()=>S.map(s=>s.uni),(s,a,b)=>s.uni===a&&(s.uni=b,true))
+  page('list',()=>card('توحيد أسماء الجامعات',btn('توحيد الأسماء المتفق عليها',unifyUnis,'p'))+block('unis','الجامعات',()=>S.map(s=>s.uni),(s,a,b)=>s.uni===a&&(s.uni=b,true))
     +block('rots','الروتيشنات',()=>S.flatMap(s=>(s.rotations||[]).map(r=>r.name)),(s,a,b)=>{let c=false;(s.rotations||[]).forEach(r=>{if(r.name===a){r.name=b;c=true}});return c}));
 }
 /* ---------- accounts and import ---------- */
@@ -227,10 +230,11 @@ async function removeLogin(s){
   for(const l of await all(db.collection('logins').where('sid','==',s.id)))await db.collection('logins').doc(l.id).delete();
   if(s.loginFp)await db.collection('fpmap').doc(s.loginFp).delete();
 }
+const DEFAULT_PW='1234567800';
 async function makeAccount(s){
   const fp=String(s.fp||'').replace(/\//g,'');
   if(!fp){alert('الطالب ملوش رقم بصمة. اكتبه واحفظ الأول.');return}
-  const email='s'+rand(14)+'@interns.app',pw=rand(8);
+  const email='s'+rand(14)+'@interns.app',pw=DEFAULT_PW;
   const cred=await auth2.createUserWithEmailAndPassword(email,pw);await auth2.signOut();
   await removeLogin(s);
   await db.collection('logins').doc(cred.user.uid).set({sid:s.id,must:true});
@@ -238,6 +242,14 @@ async function makeAccount(s){
   s.loginFp=fp;await saveStudent(s);return pw;
 }
 const iso=v=>{const m=String(v||'').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);return m?m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]):''};
+const UNI_FIX={'6 اكتوبر':'جامعة 6 اكتوبر','جامعه اوكرانيا':'اوكرانيا','جامعة اوكرانيا':'اوكرانيا','جامعه روسيا':'روسيا','جامعة روسيا':'روسيا','مصر للعلوم و التكنولوجيا':'جامعة مصر للعلوم و التكنولوجيا'};
+const fixUni=u=>{const t=String(u||'').replace(/\s+/g,' ').trim();return UNI_FIX[t]||t};
+async function unifyUnis(){
+  if(!confirm('توحيد أسماء الجامعات عند كل الطلبة؟'))return;let n=0;
+  for(const s of S){const u=fixUni(s.uni);if(u!==s.uni){s.uni=u;await saveStudent(s);n++}}
+  L.unis=[...new Set([...L.unis,...S.map(x=>x.uni)].map(fixUni))].filter(Boolean);await saveLists();
+  alert('تم تعديل '+n+' طالب ✓');lists();
+}
 function convert(o){
   const pays={},rotations=[],extra=[];let fee=0;
   (o.rotations||[]).forEach(r=>{let prev=null;
@@ -249,15 +261,15 @@ function convert(o){
     const st=r.months.map(x=>iso(x.start)).filter(Boolean),en=r.months.map(x=>iso(x.end)).filter(Boolean);
     rotations.push({name:r.name||'',start:st[0]||'',end:en[en.length-1]||''})});
   const evacuated=typeof o.evacuated==='boolean'?o.evacuated:/تم الاخلاء|تم الإخلاء/.test(o.note||'');
-  return{student:{id:'o'+o.id,name:o.name||'',fp:digits(o.fp),phone:o.phone||'',address:o.address||'',uni:(o.uni||'').trim(),system:/^(5\+2|2\+5|جديد)/.test(o.system)?'new':'old',year:/الثانية/.test(o.system)?2:1,start:iso(o.start),end:iso(o.end),fee,rotations,pays,evacuated},note:[o.note,...extra].filter(Boolean).join('\n')};
+  return{student:{id:'o'+o.id,name:o.name||'',fp:digits(o.fp),phone:o.phone||'',address:o.address||'',uni:fixUni(o.uni),system:/^(5\+2|2\+5|جديد)/.test(o.system)?'new':'old',year:/الثانية/.test(o.system)?2:1,start:iso(o.start),end:iso(o.end),fee,rotations,pays,evacuated},note:[o.note,...extra].filter(Boolean).join('\n')};
 }
 function accounts(){
-  const need=()=>active().filter(s=>s.fp&&!s.loginFp);
+  const need=()=>S.filter(s=>s.fp&&!s.loginFp);
   page('acc',()=>card('استيراد من البرنامج القديم',`<p>اختار ملف البرنامج القديم (html). الطلبة الموجودين مش هيتكتب عليهم.</p><input type="file" id="imp" accept=".html">`)
   +card('حسابات الطلبة',`<p>من غير حساب: ${need().length} · من غير رقم بصمة: ${active().filter(s=>!s.fp).length}</p>${btn('إنشاء الحسابات',async()=>{
     const made=[];let err='';
     try{for(const s of need()){if(S.some(x=>x!==s&&x.loginFp===s.fp))continue;const p=await makeAccount(s);made.push([esc(s.name),esc(s.fp),p])}}catch(x){err=x.code||x.message}
-    $('out').innerHTML=(err?`<p class="warn">وقف بسبب: ${esc(err)}. اطبع اللي اتعمل، وكمل بعد ساعة.</p>`:'')+'<p class="warn">اطبع أو صدّر القايمة دلوقتي، كلمات السر مش هتظهر تاني.</p>'+table(['الاسم','البصمة','كلمة السر المؤقتة'],made)+exportBar()},'p')}<div id="out"></div>`));
+    $('out').innerHTML=(err?`<p class="warn">وقف بسبب: ${esc(err)}. اطبع اللي اتعمل، وكمل بعد ساعة.</p>`:'')+'<p>تم إنشاء '+made.length+' حساب. اليوزر هو رقم البصمة.</p>'+table(['الاسم','البصمة','كلمة السر الافتراضية'],made)+exportBar()},'p')}<div id="out"></div>`));
   $('imp').onchange=async e=>{
     try{
       const m=(await e.target.files[0].text()).match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/);
