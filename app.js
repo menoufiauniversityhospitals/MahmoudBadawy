@@ -271,8 +271,10 @@ async function edit(student){
   // change the number of months a receipt covers (months of one receipt = consecutive months with the same receipt number)
   const grp=k=>{const rc=norm(s.pays[k].receipt),same=m=>s.pays[m]?.part&&norm(s.pays[m].receipt)===rc;let a=k;while(same(addMonth(a,-1)))a=addMonth(a,-1);const ms=[a];while(same(addMonth(ms[ms.length-1],1)))ms.push(addMonth(ms[ms.length-1],1));return ms.includes(k)?ms:[k]};
   const editSpan=k=>()=>{read();const ms=grp(k),first=ms[0],p0=s.pays[first],cur=ms.length,v=prompt('الوصل '+p0.receipt+' بيغطي كام شهر؟ (1 إلى 12) — الحالي: '+cur,cur);if(v===null)return;
-    const n=Math.floor(+digits(v));if(!(n>=1&&n<=12))return alert('اكتب رقم من 1 لـ12.');if(n===cur)return;
-    const total=ms.reduce((t,m)=>t+(+s.pays[m].amount||0),0),per=+s.fee||total/cur,nm=Array.from({length:n},(_,i)=>addMonth(first,i)),busy=nm.find(x=>s.pays[x]&&!ms.includes(x));
+    const n=Math.floor(+digits(v));if(!(n>=1&&n<=12))return alert('اكتب رقم من 1 لـ12.');
+    const st0=prompt('الوصل يبدأ من أي شهر؟ (مثال 2026-12) — الحالي: '+first,first);if(st0===null)return;const st=digits(st0);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(st))return alert('اكتب الشهر بالشكل 2026-12.');
+    if(n===cur&&st===first)return;
+    const total=ms.reduce((t,m)=>t+(+s.pays[m].amount||0),0),per=+s.fee||total/cur,nm=Array.from({length:n},(_,i)=>addMonth(st,i)),busy=nm.find(x=>s.pays[x]&&!ms.includes(x));
     if(busy)return alert('الشهر '+busy+' عليه إيصال تاني، مينفعش الوصل يغطيه.');
     ms.forEach(m=>delete s.pays[m]);nm.forEach(m=>{s.pays[m]=n>1?{receipt:p0.receipt,date:p0.date,amount:per,part:n}:{receipt:p0.receipt,date:p0.date,amount:per}});draw()};
   const draw=()=>{
@@ -319,7 +321,10 @@ function requests(){
       s.pays=s.pays||{};ms.forEach(x=>{s.pays[x]=n>1?{receipt:r.receipt,date:r.date,amount:r.amount/n,part:n}:{receipt:r.receipt,date:r.date,amount:r.amount}});s.fee=s.fee||r.amount/n;await saveStudent(s);await db.collection('requests').doc(r.id).delete()}
     else{const reason=prompt('سبب الرفض:');if(!reason)return;await db.collection('requests').doc(r.id).update({status:'no',reason})}
     R=R.filter(x=>x.id!==r.id);requests()};
-  page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطالب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(monthLabel(r)),esc(r.receipt)+(dupReceipt(r.receipt,{reqId:r.id})?' <span class="warn">(رقم مكرر: '+esc(dupReceipt(r.receipt,{reqId:r.id}))+')</span>':''),dmy(r.date),money(r.amount)+(s?.fee&&s.fee*(r.n||1)!==r.amount?' <span class="warn">(المطلوب '+money(s.fee*(r.n||1))+')</span>':''),btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
+  const editReq=async r=>{const st0=prompt('الوصل يبدأ من شهر (مثال 2026-12):',r.month);if(st0===null)return;const st=digits(st0);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(st))return alert('اكتب الشهر بالشكل 2026-12.');
+    const v=prompt('عدد الشهور (1 إلى 12):',r.n||1);if(v===null)return;const n=Math.floor(+digits(v));if(!(n>=1&&n<=12))return alert('اكتب رقم من 1 لـ12.');
+    const f=+S.find(x=>x.id===r.sid)?.fee||0,d={month:st,n};if(f)d.amount=f*n;await db.collection('requests').doc(r.id).update(d);Object.assign(r,d);requests()};
+  page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطالب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(monthLabel(r)),esc(r.receipt)+(dupReceipt(r.receipt,{reqId:r.id})?' <span class="warn">(رقم مكرر: '+esc(dupReceipt(r.receipt,{reqId:r.id}))+')</span>':''),dmy(r.date),money(r.amount)+(s?.fee&&s.fee*(r.n||1)!==r.amount?' <span class="warn">(المطلوب '+money(s.fee*(r.n||1))+')</span>':''),btn('تعديل المدة',()=>editReq(r))+' '+btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
 }
 async function absences(month=thisMonth()){
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
