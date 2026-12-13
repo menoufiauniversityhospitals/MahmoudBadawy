@@ -133,6 +133,7 @@ function adminDutyForm(sid,month,cur,rots){
 async function studentStart(sid){
   const s=await one('students',sid);
   if(!s)return loginView('لا توجد بيانات لهذا الحساب.');
+  let warned=false;
   const go=async tab=>{
     shell(s.name,[['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
     const m=$('m');
@@ -157,6 +158,13 @@ async function studentStart(sid){
       `${[s.phone||'',...(s.extraPhones||[]),''].slice(0,5).map((v,i)=>`<label>${i?'موبايل إضافي':'الموبايل الأساسي'}<input class="ph" type="tel" value="${esc(v)}"></label>`).join('')}<label>العنوان<textarea id="adr" maxlength="300">${esc(s.address||'')}</textarea></label>
       ${btn('حفظ التعديل',async()=>{const list=[...document.querySelectorAll('.ph')].map(x=>digits(x.value).replace(/[\s-]/g,'')).filter(Boolean);if(!list.length)return alert('اكتب رقم موبايل واحد على الأقل.');if(list.some(x=>!/^\+?\d{10,14}$/.test(x)))return alert('راجع أرقام الموبايل.');
         const d={phone:list[0],extraPhones:list.slice(1),address:$('adr').value.trim()};await db.collection('students').doc(sid).update(d);Object.assign(s,d);alert('تم الحفظ ✓');await go('me')},'p')}<p>تقدر تضيف رقم، احفظ، وهتظهر خانة جديدة.</p>`);
+    // absence limit: status per rotation + warning when exceeded
+    try{const ab=await all(db.collection('absences').where('sid','==',sid)),rr=absRot([s],thisMonth(),ab.filter(x=>x.monthly),ab.filter(x=>x.date)),over=rr.filter(o=>o.over);
+      if(tab==='abs'&&rr.length)m.insertAdjacentHTML('afterbegin',card('الغياب المسموح في الروتيشن',table(['الروتيشن','صباحي','نبطشيات','الإجمالي','المسموح','الحالة'],rr.map(o=>[esc(o.label),o.am,o.duty,o.am+o.duty,o.limit,o.over?'<b class="warn">متجاوز بـ '+o.excess+' يوم</b>':'تمام'])))+'');
+      if(over.length){const t=over.map(o=>'روتيشن '+o.rname+': غيابك '+(o.am+o.duty)+' يوم والحد المسموح '+o.limit+' (زيادة '+o.excess+')').join('\n');
+        m.insertAdjacentHTML('afterbegin','<div class="c"><b class="warn">⚠ تنبيه: تجاوزت الحد المسموح للغياب.</b><p>'+esc(t).replace(/\n/g,'<br>')+'</p><p>برجاء التواصل مع مسئول أطباء الامتياز.</p></div>');
+        if(!warned){warned=true;alert('تنبيه: تجاوزت الحد المسموح للغياب.\n'+t+'\nبرجاء التواصل مع المسئول.')}}
+    }catch(x){console.error(x)}
   };
   await go('duty');
 }
@@ -403,23 +411,19 @@ function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>prin
   const q=v=>{v=v.trim();if(/^0\d+$/.test(v))return'="'+v+'"';if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
   const rows=[...document.querySelectorAll('#m table tr')].map(tr=>[...tr.cells].filter(c=>!c.querySelector('button')).map(c=>q(c.textContent)).join(','));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\r\n')],{type:'text/csv'}));a.download='export-'+today()+'.csv';a.click()})}</div>`}
-// absence limits: 2 days a month, so a 2-month rotation allows 4 and a 3-month rotation 6. Count = morning + duty absences.
+// absence limit per rotation: 2 days a month, so a 2-month rotation allows 4 days and a 3-month rotation 6. Count = morning + duty absences.
 const ABS_PER_MONTH=2;
 // monthly = the monthly absence docs {sid,month,am,duty}; daily = the dated absence docs {sid,date,kind}
-function absOver(students,month,monthly,daily){
+function absRot(students,month,monthly,daily){
   const M={},D={},lastDay=m=>{const[y,x]=m.split('-').map(Number);return m+'-'+pad(new Date(y,x,0).getDate())};
   monthly.forEach(x=>{(M[x.sid]=M[x.sid]||{})[x.month]=x});daily.forEach(x=>{if(x.date)(D[x.sid]=D[x.sid]||[]).push(x)});
   const cnt=a=>({am:a.filter(x=>x.kind!=='duty').length,duty:a.filter(x=>x.kind==='duty').length}),num=x=>({am:+x.am||0,duty:+x.duty||0});
   const mFirst=month+'-01',mLast=lastDay(month),out=[];
   const days=(a,b)=>Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/864e5)+1;
   for(const s of students){const dm=D[s.id]||[],mm=M[s.id]||{},rots=(s.rotations||[]).filter(r=>r.start&&r.end);
-    const inMonth=x=>x.date.slice(0,7)===month;
-    // 1) the selected month: the monthly figure wins if it was entered, otherwise count the dated records
-    const mo=mm[month]?num(mm[month]):cnt(dm.filter(inMonth));
-    if(mo.am+mo.duty>ABS_PER_MONTH)out.push({s,type:'شهر',label:month,am:mo.am,duty:mo.duty,limit:ABS_PER_MONTH});
     // the rotation that holds most of a month (used when only a monthly figure exists and the month is split between two rotations)
     const dominant=m=>{let best=null,bd=0;for(const r of rots){const a=r.start>m+'-01'?r.start:m+'-01',b=r.end<lastDay(m)?r.end:lastDay(m),d=a<=b?days(a,b):0;if(d>bd){bd=d;best=r}}return best};
-    // 2) rotations that overlap the selected month, counted from their start up to the end of that month
+    // rotations that overlap the selected month, counted from their start up to the end of that month
     for(const r of rots.filter(r=>r.start<=mLast&&r.end>=mFirst)){
       const end=r.end<mLast?r.end:mLast;let am=0,duty=0;
       for(let m=r.start.slice(0,7);m<=end.slice(0,7);m=addMonth(m,1)){
@@ -427,9 +431,10 @@ function absOver(students,month,monthly,daily){
         const c=mm[m]&&full?num(mm[m]):mm[m]&&!anyD?(dominant(m)===r?num(mm[m]):{am:0,duty:0}):cnt(dm.filter(x=>x.date.slice(0,7)===m&&x.date>=r.start&&x.date<=end));
         am+=c.am;duty+=c.duty}
       const n=Math.max(1,Math.round(days(r.start,r.end)/30.44)),limit=ABS_PER_MONTH*n;
-      if(am+duty>limit)out.push({s,type:'روتيشن',label:r.name+' ('+dmy(r.start)+' ← '+dmy(r.end)+')',am,duty,limit,n})}}
+      out.push({s,type:'روتيشن',label:r.name+' ('+dmy(r.start)+' ← '+dmy(r.end)+')',rname:r.name,am,duty,limit,n,over:am+duty>limit,excess:Math.max(0,am+duty-limit)})}}
   return out}
-async function report(kind='unpaid',month=thisMonth(),uni='',status=''){
+const absOver=(students,month,monthly,daily)=>absRot(students,month,monthly,daily).filter(o=>o.over);
+async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
   const inUni=s=>!uni||s?.uni===uni;
   const duties=kind==='duty'?await all(db.collection('duties').where('month','==',month)):[];
   let head=[],rows=[],foot='';const by=(a,b)=>(a.uni||'').localeCompare(b.uni||'','ar')||a.name.localeCompare(b.name,'ar');
@@ -442,15 +447,15 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status=''){
   if(kind==='status'){head=['الاسم','الجامعة','الموبايل','الحالة'];const base=S.filter(inUni);rows=base.filter(s=>!status||stOf(s)===status).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),stName(s)]);foot='<b>'+STATUS.map(([k,l])=>l+': '+base.filter(s=>stOf(s)===k).length).join(' · ')+'</b>'}
   if(kind==='dups'){head=['رقم الوصل','الطالب','الجامعة','الشهر','التاريخ','المبلغ',''];const g=dupList().map(a=>a.filter(x=>inUni(x.s))).filter(a=>a.length);
     rows=g.flatMap(a=>a.map(x=>[esc(x.p.receipt),esc(x.s.name),esc(x.s.uni),x.mo,dmy(x.p.date),money(x.p.amount),btn('فتح',()=>edit(x.s))]));foot='<b>عدد الأرقام المكررة: '+g.length+'</b>'}
-  if(kind==='abslimit'){head=['الطالب','الجامعة','الموبايل','الحالة','النوع','التفاصيل','صباحي','نبطشيات','الإجمالي','الحد',''];
+  if(kind==='abslimit'){head=['الطالب','الجامعة','الموبايل','الحالة','الروتيشن','صباحي','نبطشيات','الإجمالي','الحد','الزيادة',''];
     const sts=active().filter(inUni).sort(by),lo=sts.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
     const[mon,day]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
-    const out=absOver(sts,month,mon,day);
-    rows=out.map(o=>[esc(o.s.name),esc(o.s.uni),esc(o.s.phone),stName(o.s),o.type,esc(o.label),o.am,o.duty,'<b class="warn">'+(o.am+o.duty)+'</b>',o.limit+(o.n?' ('+o.n+' شهور)':''),btn('فتح',()=>edit(o.s))]);
-    foot='<b>حالات التجاوز: '+out.length+' · طلبة: '+new Set(out.map(o=>o.s.id)).size+'</b><p>الحد يومان في الشهر (روتيشن شهرين 4 أيام، 3 شهور 6 أيام). العدد = غياب صباحي + نبطشيات. الشهري لو اتكتب بيتاخد، وإلا بيتحسب من الغياب اليومي. الروتيشن محسوب من أوله لحد آخر الشهر المختار.</p>'}
+    const allOver=absOver(sts,month,mon,day).sort((a,b)=>b.excess-a.excess),out=allOver.filter(o=>exc==='1'?o.excess===1:exc==='2'?o.excess===2:exc==='3'?o.excess>=3:true),cn=f=>allOver.filter(f).length;
+    rows=out.map(o=>[esc(o.s.name),esc(o.s.uni),esc(o.s.phone),stName(o.s),esc(o.label),o.am,o.duty,'<b class="warn">'+(o.am+o.duty)+'</b>',o.limit+(o.n?' ('+o.n+' شهور)':''),'<b class="warn">+'+o.excess+'</b>',btn('فتح',()=>edit(o.s))]);
+    foot='<b>إجمالي المتجاوزين: '+allOver.length+' · تجاوز يوم: '+cn(o=>o.excess===1)+' · تجاوز يومين: '+cn(o=>o.excess===2)+' · تجاوز 3 أيام فأكثر: '+cn(o=>o.excess>=3)+'</b><p>الحد المسموح: 4 أيام في روتيشن الشهرين و6 أيام في روتيشن الـ3 شهور (يومان في الشهر). العدد = غياب صباحي + نبطشيات. الشهري لو اتكتب بيتاخد، وإلا بيتحسب من الغياب اليومي. الروتيشن محسوب من أوله لحد آخر الشهر المختار.</p>'}
   if(kind==='duty'){head=['التاريخ','النوع','الاسم','الروتيشن'];rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))).flatMap(d=>d.duties.map(x=>{const st=S.find(s=>s.id===d.sid);return[x.date,x.type==='mid'?'ميد':'مبيت',st?.name||'',rotAt(st?.rotations,x.date)]})).sort().map(([a,b,c,r])=>[dmy(a),b,esc(c),esc(r)])}
-  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
-  {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go}
+  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
+  {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 function lists(){
   const block=(key,title,used,rename)=>{
