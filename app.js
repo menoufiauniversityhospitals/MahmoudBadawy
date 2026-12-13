@@ -137,10 +137,11 @@ function home(){
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. روح لـ"الحسابات" واستورد بيانات البرنامج القديم.</p>')));
 }
 const uniOpts=sel=>opts([['','كل الجامعات'],...[...new Set(S.map(s=>s.uni).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'))],sel);
+const curRot=s=>{const t=today(),r=(s.rotations||[]).find(r=>r.start&&r.end&&r.start<=t&&t<=r.end);return r?esc(r.name):'—'};
 function students(mode){
   page('st',()=>card(mode==='ended'?'انتهى تدريبهم':'الطلبة',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev"><option value="">الحاليين</option><option value="1">تم الإخلاء</option></select></label><label><select id="su">${uniOpts('')}</select></label>${btn('＋ طالب جديد',()=>edit(null),'p')}</div><div id="lst"></div>`));
   const draw=()=>{const q=$('q').value.trim(),ev=!!$('ev').value,u=$('su').value,list=(mode==='ended'?ended():S.filter(s=>!!s.evacuated===ev)).filter(s=>!u||s.uni===u).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
-    $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','النهاية',''],list.map(s=>[esc(s.name),esc(s.fp),esc(s.uni),dmy(s.end),btn('فتح',()=>edit(s))]))};
+    $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي',''],list.map(s=>[esc(s.name),esc(s.fp),esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),btn('فتح',()=>edit(s))]))};
   $('q').oninput=draw;$('ev').onchange=$('su').onchange=draw;draw();
 }
 async function edit(student){
