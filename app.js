@@ -16,6 +16,8 @@ const norm=v=>digits(v).replace(/\s+/g,'').toLowerCase().replace(/^0+(?=.)/,'');
 const isOrder=v=>/[أا]مر دفع/.test(String(v||''));
 // the month after the latest one that already has a receipt (or request); this month if none
 const nextPayMonth=(pays,reqs=[])=>{const ks=[...Object.keys(pays||{}),...reqs.map(r=>r.month)].filter(Boolean).sort();return ks.length?addMonth(ks[ks.length-1],1):thisMonth()};
+// a request/receipt may cover several months (n): label and list of months
+const monthLabel=r=>(r.n||1)>1?r.month+' ← '+addMonth(r.month,r.n-1):r.month;
 const money=n=>Number(n||0).toLocaleString('en-US');
 const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
@@ -145,9 +147,9 @@ async function studentStart(sid){
     }
     if(tab==='pay'){
       const reqs=await all(db.collection('requests').where('sid','==',sid));
-      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${nextPayMonth(s.pays,reqs.filter(r=>r.status!=='no'))}"></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>المبلغ<input type="number" id="pa" value="${s.fee||''}"></label>
-      ${btn('إرسال للتأكيد',async()=>{const month=$('pm').value,receipt=digits($('pr').value),date=$('pd').value,amount=+$('pa').value;if(!month||!receipt||!date||!(amount>0))return alert('املا كل الخانات.');if(s.fee&&amount!==s.fee)return alert('المبلغ المطلوب '+money(s.fee));if(s.pays?.[month]||reqs.some(r=>r.month===month&&r.status==='pending'))return alert('الشهر ده متسجل أو مستني التأكيد.');if(!isOrder(receipt)&&(Object.values(s.pays||{}).some(p=>norm(p.receipt)===norm(receipt))||reqs.some(r=>r.status!=='no'&&norm(r.receipt)===norm(receipt))))return alert('رقم الوصل ده متسجل قبل كده. راجعي الرقم.');await db.collection('requests').add({sid,name:s.name,month,receipt,date,amount,status:'pending'});await go('pay')},'p')}`)
-      +card('إيصالاتي',table(['الشهر','الوصل','المبلغ','الحالة'],[...reqs.map(r=>[r.month,esc(r.receipt),money(r.amount),r.status==='no'?'<span class="warn">مرفوض: '+esc(r.reason)+'</span>':'مستني التأكيد']),...Object.entries(s.pays||{}).sort().reverse().map(([k,p])=>[k,esc(p.receipt),money(p.amount),'متأكد ✓'])]));
+      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${nextPayMonth(s.pays,reqs.filter(r=>r.status!=='no').map(r=>({month:addMonth(r.month,(r.n||1)-1)})))}"></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>المبلغ<input type="number" id="pa" value="${s.fee||''}"></label>
+      ${btn('إرسال للتأكيد',async()=>{const month=$('pm').value,receipt=digits($('pr').value),date=$('pd').value,amount=+$('pa').value;if(!month||!receipt||!date||!(amount>0))return alert('املا كل الخانات.');const f=+s.fee||0;if(f&&(amount%f!==0||amount/f>12))return alert('المبلغ المطلوب '+money(f)+' للشهر (أو ضعفه لشهرين وهكذا).');const n=f?amount/f:1,ms=Array.from({length:n},(_,i)=>addMonth(month,i)),pend=new Set(reqs.filter(r=>r.status==='pending').flatMap(r=>Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i))));if(ms.some(x=>s.pays?.[x]||pend.has(x)))return alert('واحد من الشهور دي متسجل أو مستني التأكيد.');if(!isOrder(receipt)&&(Object.values(s.pays||{}).some(p=>norm(p.receipt)===norm(receipt))||reqs.some(r=>r.status!=='no'&&norm(r.receipt)===norm(receipt))))return alert('رقم الوصل ده متسجل قبل كده. راجعي الرقم.');await db.collection('requests').add({sid,name:s.name,month,receipt,date,amount,status:'pending',n});await go('pay')},'p')}`)
+      +card('إيصالاتي',table(['الشهر','الوصل','المبلغ','الحالة'],[...reqs.map(r=>[monthLabel(r),esc(r.receipt),money(r.amount),r.status==='no'?'<span class="warn">مرفوض: '+esc(r.reason)+'</span>':'مستني التأكيد']),...Object.entries(s.pays||{}).sort().reverse().map(([k,p])=>[k,esc(p.receipt),money(p.amount),'متأكد ✓'])]));
     }
     if(tab==='rot')m.innerHTML=card('الروتيشنات',table(['الروتيشن','من','إلى'],(s.rotations||[]).map(r=>[esc(r.name),dmy(r.start),dmy(r.end)])));
     if(tab==='abs'){const all_=await all(db.collection('absences').where('sid','==',sid)),a=all_.filter(x=>x.date),mo={};all_.filter(x=>x.monthly).forEach(x=>mo[x.month]=x);
@@ -298,12 +300,12 @@ function generate(s,first){
 function requests(){
   const done=async(r,ok)=>{
     const s=S.find(x=>x.id===r.sid);
-    if(ok){if(!s)return alert('الطالب غير موجود.');Object.assign(s,await one('students',s.id));if(s.pays?.[r.month])return alert('الشهر ده متسجل له إيصال بالفعل. ارفض الطلب.');
+    if(ok){if(!s)return alert('الطالب غير موجود.');Object.assign(s,await one('students',s.id));const n=r.n||1,ms=Array.from({length:n},(_,i)=>addMonth(r.month,i)),busy=ms.find(x=>s.pays?.[x]);if(busy)return alert('الشهر '+busy+' متسجل له إيصال بالفعل. ارفض الطلب.');
       {const d=dupReceipt(r.receipt,{reqId:r.id,noPending:true});if(d)return alert('رقم الوصل '+r.receipt+' متسجل قبل كده عند '+d+'. مينفعش يتأكد، ارفضي الطلب.')}
-      s.pays=s.pays||{};s.pays[r.month]={receipt:r.receipt,date:r.date,amount:r.amount};s.fee=s.fee||r.amount;await saveStudent(s);await db.collection('requests').doc(r.id).delete()}
+      s.pays=s.pays||{};ms.forEach(x=>{s.pays[x]=n>1?{receipt:r.receipt,date:r.date,amount:r.amount/n,part:n}:{receipt:r.receipt,date:r.date,amount:r.amount}});s.fee=s.fee||r.amount/n;await saveStudent(s);await db.collection('requests').doc(r.id).delete()}
     else{const reason=prompt('سبب الرفض:');if(!reason)return;await db.collection('requests').doc(r.id).update({status:'no',reason})}
     R=R.filter(x=>x.id!==r.id);requests()};
-  page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطالب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(r.month),esc(r.receipt)+(dupReceipt(r.receipt,{reqId:r.id})?' <span class="warn">(رقم مكرر: '+esc(dupReceipt(r.receipt,{reqId:r.id}))+')</span>':''),dmy(r.date),money(r.amount)+(s?.fee&&s.fee!==r.amount?' <span class="warn">(المطلوب '+money(s.fee)+')</span>':''),btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
+  page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطالب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(monthLabel(r)),esc(r.receipt)+(dupReceipt(r.receipt,{reqId:r.id})?' <span class="warn">(رقم مكرر: '+esc(dupReceipt(r.receipt,{reqId:r.id}))+')</span>':''),dmy(r.date),money(r.amount)+(s?.fee&&s.fee*(r.n||1)!==r.amount?' <span class="warn">(المطلوب '+money(s.fee*(r.n||1))+')</span>':''),btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
 }
 async function absences(month=thisMonth()){
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
