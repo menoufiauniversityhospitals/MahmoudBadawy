@@ -136,11 +136,12 @@ function home(){
   +card('انتهى تدريبهم',table(['الطالب','النهاية',''],ended().map(s=>[esc(s.name),dmy(s.end),btn('فتح ملفه',()=>edit(s))])))
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. روح لـ"الحسابات" واستورد بيانات البرنامج القديم.</p>')));
 }
+const uniOpts=sel=>opts([['','كل الجامعات'],...[...new Set(S.map(s=>s.uni).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'))],sel);
 function students(mode){
-  page('st',()=>card(mode==='ended'?'انتهى تدريبهم':'الطلبة',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev"><option value="">الحاليين</option><option value="1">تم الإخلاء</option></select></label>${btn('＋ طالب جديد',()=>edit(null),'p')}</div><div id="lst"></div>`));
-  const draw=()=>{const q=$('q').value.trim(),ev=!!$('ev').value,list=(mode==='ended'?ended():S.filter(s=>!!s.evacuated===ev)).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+  page('st',()=>card(mode==='ended'?'انتهى تدريبهم':'الطلبة',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev"><option value="">الحاليين</option><option value="1">تم الإخلاء</option></select></label><label><select id="su">${uniOpts('')}</select></label>${btn('＋ طالب جديد',()=>edit(null),'p')}</div><div id="lst"></div>`));
+  const draw=()=>{const q=$('q').value.trim(),ev=!!$('ev').value,u=$('su').value,list=(mode==='ended'?ended():S.filter(s=>!!s.evacuated===ev)).filter(s=>!u||s.uni===u).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
     $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','النهاية',''],list.map(s=>[esc(s.name),esc(s.fp),esc(s.uni),dmy(s.end),btn('فتح',()=>edit(s))]))};
-  $('q').oninput=draw;$('ev').onchange=draw;draw();
+  $('q').oninput=draw;$('ev').onchange=$('su').onchange=draw;draw();
 }
 async function edit(student){
   const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false};
@@ -198,18 +199,19 @@ function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>prin
   const q=v=>{v=v.trim();if(/^0\d+$/.test(v))return'="'+v+'"';if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
   const rows=[...document.querySelectorAll('#m table tr')].map(tr=>[...tr.cells].filter(c=>!c.querySelector('button')).map(c=>q(c.textContent)).join(','));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\r\n')],{type:'text/csv'}));a.download='report.csv';a.click()})}</div>`}
-async function report(kind='unpaid',month=thisMonth()){
+async function report(kind='unpaid',month=thisMonth(),uni=''){
+  const inUni=s=>!uni||s?.uni===uni;
   const duties=kind==='duty'?await all(db.collection('duties').where('month','==',month)):[];
   let head=[],rows=[],foot='';const by=(a,b)=>(a.uni||'').localeCompare(b.uni||'','ar')||a.name.localeCompare(b.name,'ar');
-  const list=[...active()].sort(by);
-  if(kind==='unpaid'){head=['الاسم','الجامعة','الموبايل','تنبيه'];rows=unpaid(month).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو التكرم بسداد إيصال شهر '+month+'. شكرًا.'),'_blank')})])}
-  if(kind==='paid'){head=['الاسم','الجامعة','الوصل','المبلغ'];const p=[...S].sort(by).filter(s=>s.pays?.[month]);rows=p.map(s=>[esc(s.name),esc(s.uni),esc(s.pays[month].receipt),money(s.pays[month].amount)]);foot=`<b>الإجمالي: ${money(p.reduce((a,s)=>a+ +s.pays[month].amount,0))}</b>`}
+  const list=active().filter(inUni).sort(by);
+  if(kind==='unpaid'){head=['الاسم','الجامعة','الموبايل','تنبيه'];rows=unpaid(month).filter(inUni).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو التكرم بسداد إيصال شهر '+month+'. شكرًا.'),'_blank')})])}
+  if(kind==='paid'){head=['الاسم','الجامعة','الوصل','المبلغ'];const p=S.filter(inUni).sort(by).filter(s=>s.pays?.[month]);rows=p.map(s=>[esc(s.name),esc(s.uni),esc(s.pays[month].receipt),money(s.pays[month].amount)]);foot=`<b>الإجمالي: ${money(p.reduce((a,s)=>a+ +s.pays[month].amount,0))}</b>`}
   if(kind==='uni'){head=['الجامعة','العدد'];const c={};list.forEach(s=>c[s.uni||'—']=(c[s.uni||'—']||0)+1);rows=Object.entries(c).map(([u,n])=>[esc(u),n]);foot=`<b>الإجمالي: ${list.length}</b>`}
   if(kind==='all'){head=['الاسم','الجامعة','البداية','النهاية'];rows=list.map(s=>[esc(s.name),esc(s.uni),dmy(s.start),dmy(s.end)])}
   if(kind==='rot'){head=['الروتيشن','الاسم','الجامعة','من','إلى'];rows=list.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.start.slice(0,7)<=month&&r.end.slice(0,7)>=month).map(r=>[esc(r.name),esc(s.name),esc(s.uni),dmy(r.start),dmy(r.end)])).sort((a,b)=>a[0].localeCompare(b[0],'ar'))}
-  if(kind==='duty'){head=['التاريخ','النوع','الاسم'];rows=duties.flatMap(d=>d.duties.map(x=>[x.date,x.type==='mid'?'ميد':'مبيت',S.find(s=>s.id===d.sid)?.name||''])).sort().map(([a,b,c])=>[dmy(a),b,esc(c)])}
-  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['duty','كشف النبطشيات']],kind)}</select><input type="month" id="rmo" value="${month}"></div><p>${month} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
-  $('rk').onchange=$('rmo').onchange=()=>report($('rk').value,$('rmo').value);
+  if(kind==='duty'){head=['التاريخ','النوع','الاسم'];rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))).flatMap(d=>d.duties.map(x=>[x.date,x.type==='mid'?'ميد':'مبيت',S.find(s=>s.id===d.sid)?.name||''])).sort().map(([a,b,c])=>[dmy(a),b,esc(c)])}
+  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['duty','كشف النبطشيات']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select></div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
+  $('rk').onchange=$('rmo').onchange=$('ru').onchange=()=>report($('rk').value,$('rmo').value,$('ru').value);
 }
 function lists(){
   const block=(key,title,used,rename)=>{
