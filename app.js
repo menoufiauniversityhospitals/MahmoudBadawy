@@ -98,6 +98,10 @@ function checkDuties(group,d,month){
 const rotAt=(rots,date)=>(rots||[]).find(r=>r.start&&r.end&&r.start<=date&&date<=r.end)?.name||'—';
 document.addEventListener('change',e=>{const i=e.target.dataset?.duty;if(i!==undefined)$('rot'+i).textContent='الروتيشن: '+(e.target.value?rotAt(dutyRots,e.target.value):'—')});
 let dutyRots=[];
+// live hint: shows how many months the typed receipt amount covers, starting from the month in the form
+document.addEventListener('input',e=>{const t=e.target;if(t.id!=='aa'&&t.id!=='pa')return;const h=$('hint');if(!h)return;
+  const f=+t.dataset.fee||0,a=+t.value,m=$(t.id==='aa'?'am':'pm')?.value;
+  h.textContent=!f||!a||!m?'':a%f?'المبلغ مش مضاعف لمبلغ الشهر ('+money(f)+')':a>f?'المبلغ يغطي '+(a/f)+' شهور: من '+m+' إلى '+addMonth(m,a/f-1):''});
 function dutyForm(sid,month,cur,editable,rots,admin){
   dutyRots=rots||[];
   const c=cur||{group:'sat',duties:[]},dis=editable?'':'disabled';
@@ -147,7 +151,7 @@ async function studentStart(sid){
     }
     if(tab==='pay'){
       const reqs=await all(db.collection('requests').where('sid','==',sid));
-      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${nextPayMonth(s.pays,reqs.filter(r=>r.status!=='no').map(r=>({month:addMonth(r.month,(r.n||1)-1)})))}"></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>المبلغ<input type="number" id="pa" value="${s.fee||''}"></label>
+      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${nextPayMonth(s.pays,reqs.filter(r=>r.status!=='no').map(r=>({month:addMonth(r.month,(r.n||1)-1)})))}"></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>المبلغ<input type="number" id="pa" data-fee="${s.fee||0}" value="${s.fee||''}"></label><p id="hint"></p>
       ${btn('إرسال للتأكيد',async()=>{const month=$('pm').value,receipt=digits($('pr').value),date=$('pd').value,amount=+$('pa').value;if(!month||!receipt||!date||!(amount>0))return alert('املا كل الخانات.');const f=+s.fee||0;if(f&&(amount%f!==0||amount/f>12))return alert('المبلغ المطلوب '+money(f)+' للشهر (أو ضعفه لشهرين وهكذا).');const n=f?amount/f:1,ms=Array.from({length:n},(_,i)=>addMonth(month,i)),pend=new Set(reqs.filter(r=>r.status==='pending').flatMap(r=>Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i))));if(ms.some(x=>s.pays?.[x]||pend.has(x)))return alert('واحد من الشهور دي متسجل أو مستني التأكيد.');if(!isOrder(receipt)&&(Object.values(s.pays||{}).some(p=>norm(p.receipt)===norm(receipt))||reqs.some(r=>r.status!=='no'&&norm(r.receipt)===norm(receipt))))return alert('رقم الوصل ده متسجل قبل كده. راجعي الرقم.');await db.collection('requests').add({sid,name:s.name,month,receipt,date,amount,status:'pending',n});await go('pay')},'p')}`)
       +card('إيصالاتي',table(['الشهر','الوصل','المبلغ','الحالة'],[...reqs.map(r=>[monthLabel(r),esc(r.receipt),money(r.amount),r.status==='no'?'<span class="warn">مرفوض: '+esc(r.reason)+'</span>':'مستني التأكيد']),...Object.entries(s.pays||{}).sort().reverse().map(([k,p])=>[k,esc(p.receipt),money(p.amount),'متأكد ✓'])]));
     }
@@ -274,14 +278,14 @@ async function edit(student){
         const later=[];for(let m=addMonth(k,1);s.pays[m];m=addMonth(m,1))later.push(m);delete s.pays[k];
         if(later.length){let prev=k;for(const m of later){s.pays[prev]=s.pays[m];prev=m}delete s.pays[prev]}
         draw()},'d')]))
-      +`<div class="row"><label>الشهر<input type="month" id="am" value="${nextPayMonth(s.pays)}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label>
+      +`<div class="row"><label>الشهر<input type="month" id="am" value="${nextPayMonth(s.pays,R.filter(r=>r.sid===s.id).map(r=>({month:addMonth(r.month,(r.n||1)-1)})))}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" data-fee="${s.fee||0}" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label>
       ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');const f=+s.fee||0,n=f&&amount>f&&amount%f===0?Math.min(amount/f,12):1,ms=Array.from({length:n},(_,i)=>addMonth(m,i)),busy=ms.find(x=>s.pays[x]);
         if(busy)return alert('الشهر '+busy+' متسجل.');
         if(n===1&&f&&amount!==f&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;
         if(n>1&&!confirm('الإيصال بمبلغ '+money(amount)+' يغطي '+n+' شهور من '+ms[0]+' إلى '+ms[n-1]+' ('+money(f)+' لكل شهر). تسجيله؟'))return;
         {const d=dupReceipt(receipt,{sid:s.id,pays:s.pays});if(d)return alert('رقم الوصل '+receipt+' متسجل قبل كده عند '+d+'. مينفعش يتكرر.')}
         if(n===1)s.fee=s.fee||amount;
-        ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:f,part:n}:{receipt,date,amount}});draw()})}</div><p>لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري (مثلًا ضعفه) بيتسجل تلقائيًا على شهور متتالية من الشهر المختار. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
+        ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:f,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري (مثلًا ضعفه) بيتسجل تلقائيًا على شهور متتالية من الشهر المختار. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?table(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
     +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
