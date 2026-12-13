@@ -90,12 +90,16 @@ function checkDuties(group,d,month){
 const rotAt=(rots,date)=>(rots||[]).find(r=>r.start&&r.end&&r.start<=date&&date<=r.end)?.name||'—';
 document.addEventListener('change',e=>{const i=e.target.dataset?.duty;if(i!==undefined)$('rot'+i).textContent='الروتيشن: '+(e.target.value?rotAt(dutyRots,e.target.value):'—')});
 let dutyRots=[];
-function dutyForm(sid,month,cur,editable,rots){
+function dutyForm(sid,month,cur,editable,rots,admin){
   dutyRots=rots||[];
   const c=cur||{group:'sat',duties:[]},dis=editable?'':'disabled';
   return`<label>مجموعة الصباحي<select id="grp" ${dis}>${opts([['sat','السبت والأحد والاثنين'],['tue','الثلاثاء والأربعاء والخميس']],c.group)}</select></label>
   ${[0,1,2,3].map(i=>`<div class="row"><input type="date" id="dd${i}" data-duty="${i}" ${dis} value="${esc(c.duties[i]?.date||'')}" min="${month}-01" max="${month}-31"><select id="dt${i}" ${dis}>${opts([['mid','ميد 1م–7م'],['overnight','مبيت 7م–8ص']],c.duties[i]?.type||(i<2?'mid':'overnight'))}</select><b id="rot${i}">الروتيشن: ${esc(c.duties[i]?.date?rotAt(dutyRots,c.duties[i].date):'—')}</b></div>`).join('')}
-  ${editable?btn('حفظ النبطشيات',async()=>{const group=$('grp').value,duties=[0,1,2,3].map(i=>({date:$('dd'+i).value,type:$('dt'+i).value}));const e=checkDuties(group,duties,month);if(e)return alert(e);await db.collection('duties').doc(sid+'_'+month).set({sid,month,group,duties});alert('تم الحفظ ✓')},'p'):''}`;
+  ${editable?btn('حفظ النبطشيات',async()=>{const group=$('grp').value,duties=[0,1,2,3].map(i=>({date:$('dd'+i).value,type:$('dt'+i).value}));const e=checkDuties(group,duties,month);
+    if(e){if(!admin)return alert(e);
+      const basic=duties.some(x=>!x.date)?'أدخل تواريخ النبطشيات الأربعة.':duties.some(x=>x.date.slice(0,7)!==month)?'كل التواريخ لازم تكون داخل الشهر.':new Set(duties.map(x=>x.date)).size!==4?'لا يمكن تكرار التاريخ.':'';
+      if(basic)return alert(basic);if(!confirm(e+'\nده مخالف للقواعد. تحفظيها برضه؟'))return}
+    await db.collection('duties').doc(sid+'_'+month).set({sid,month,group,duties});alert('تم الحفظ ✓')},'p'):''}`;
 }
 
 /* ---------- student ---------- */
@@ -108,7 +112,8 @@ async function studentStart(sid){
     if(tab==='duty'){
       const nm=nextMonth(),open=windowOpen();
       const[now,next]=await Promise.all([one('duties',sid+'_'+thisMonth()),one('duties',sid+'_'+nm)]);
-      m.innerHTML=card('نبطشيات '+thisMonth(),table(['التاريخ','النوع','الروتيشن'],(now?.duties||[]).map(d=>[dmy(d.date),d.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,d.date))])))+card('الشهر الجديد '+nm,`<p>${open?'التعديل مفتوح لحد يوم 28.':'التعديل بيفتح من يوم 25 لـ28.'}</p>`+dutyForm(sid,nm,next,open,s.rotations));
+      m.innerHTML=card('نبطشيات '+thisMonth(),table(['التاريخ','النوع','الروتيشن'],(now?.duties||[]).map(d=>[dmy(d.date),d.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,d.date))])))+card('الشهر الجديد '+nm,`<p>${open?'التعديل مفتوح لحد يوم 28.':'التعديل بيفتح من يوم 25 لـ28.'}</p>`+dutyForm(sid,nm,next,open,s.rotations))
+        +card('النبطشيات السابقة',(past=>past.length?`<p>اختاري الشهر واضغطي "عرض".</p><div class="row"><select id="pastm">${opts(past,'')}</select>${btn('عرض',async()=>{const mo=$('pastm').value,d=await one('duties',sid+'_'+mo);$('pastbox').innerHTML=d?.duties?.length?table(['التاريخ','النوع','الروتيشن'],d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,x.date))])):'<p>لا توجد نبطشيات مسجلة لهذا الشهر.</p>'})}</div><div id="pastbox"></div>`:'<p>لا توجد شهور سابقة.</p>')(monthsOf(s).filter(x=>x<thisMonth()).reverse().slice(0,24)));
     }
     if(tab==='pay'){
       const reqs=await all(db.collection('requests').where('sid','==',sid));
@@ -205,6 +210,9 @@ async function edit(student){
     await db.collection('students').doc(s.id).update({suspended:v});
     read();s.suspended=v;const i=S.findIndex(x=>x.id===s.id);if(i>=0)S[i].suspended=v;
     alert(v?'تم إيقاف الحساب ✓':'تم تشغيل الحساب ✓');draw()};
+  let dmon=month;
+  const dutyMonths=()=>[...new Set([...monthsOf(s),addMonth(thisMonth(),-1),thisMonth(),month])].filter(x=>x<=month).sort().reverse();
+  const loadDuty=async m=>{if(!$('dutybox'))return;$('dutybox').innerHTML='<p>جاري التحميل…</p>';const d=await one('duties',s.id+'_'+m);if(dmon!==m||!$('dutybox'))return;$('dutybox').innerHTML=dutyForm(s.id,m,d,true,s.rotations,true)};
   const draw=()=>{
     page('st',()=>card(esc(s.name||'طالب جديد')+(s.suspended?' <span class="warn">(الحساب موقوف)</span>':''),`<div class="row">${F.map(([k,l,t])=>`<label>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(k==='extra'?(s.extraPhones||[]).join(' - '):s[k]||'')}"></label>`).join('')}
       <label>الجامعة<select id="f_uni">${opts(['',...new Set([...L.unis,s.uni].filter(Boolean))],s.uni)}</select></label>
@@ -218,8 +226,9 @@ async function edit(student){
       +`<div class="row"><label>الشهر<input type="month" id="am" value="${thisMonth()}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label>
       ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');if(s.pays[m])return alert('الشهر متسجل.');if(s.fee&&amount!==s.fee&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;if(!$('ak').value&&S.some(x=>x.id!==s.id&&Object.values(x.pays||{}).some(p=>p.receipt===receipt))&&!confirm('رقم الوصل مستخدم لطالب تاني. تكمل؟'))return;s.fee=s.fee||amount;s.pays[m]={receipt,date,amount};draw()})}</div><p>اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsOf(s).length?table(['الشهر','غياب صباحي','غياب نبطشيات'],monthsOf(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
-    +(student?card('النبطشيات الافتراضية '+month,dutyForm(s.id,month,duty,true,s.rotations)):'')
+    +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<select id="dutym">${opts(dutyMonths(),dmon)}</select></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
     +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
+    if(student){$('dutym').onchange=e=>{dmon=e.target.value;loadDuty(dmon)};loadDuty(dmon)}
   };
   draw();
 }
