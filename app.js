@@ -2,6 +2,8 @@ const CFG={apiKey:"AIzaSyCEua64JroOpW_1zgdTte8HA_aYPRRtk9w",authDomain:"interns-
 const ADMIN='mD6luyDxEaSn6baoBYNdHqa6gB12';
 firebase.initializeApp(CFG);
 const auth=firebase.auth(),db=firebase.firestore();
+// some networks stall the default streaming connection; let the SDK fall back
+db.settings({experimentalAutoDetectLongPolling:true,merge:true});
 // second app: creating a student account must not sign the admin out
 const auth2=firebase.initializeApp(CFG,'second').auth();
 
@@ -24,7 +26,7 @@ const table=(head,rows)=>rows.length?`<div class="tw"><table><thead><tr>${head.m
 // buttons are wired by name so no user data ever goes into an onclick string
 let acts={};
 const btn=(label,fn,cls='')=>{const k='a'+Object.keys(acts).length;acts[k]=fn;return`<button class="${cls}" data-a="${k}">${label}</button>`};
-document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;try{await acts[b.dataset.a]()}catch(x){console.error(x);alert('حصل خطأ: '+(x.code||x.message))}b.disabled=false});
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;const label=b.textContent;b.textContent='جاري التنفيذ…';try{await acts[b.dataset.a]()}catch(x){console.error(x);alert('حصل خطأ: '+(x.code||x.message))}b.disabled=false;b.textContent=label});
 
 /* ---------- login ---------- */
 function loginView(msg=''){
@@ -115,11 +117,18 @@ async function studentStart(sid){
 
 /* ---------- admin ---------- */
 let S=[],L={unis:[],rots:[]},R=[];
-const OLD=['الباطنة العامة','النساء والتوليد','الأطفال','الجراحة العامة','الطوارئ','خاصات'];
-const Y1=OLD.slice(0,4),Y2=['تخدير وعناية','نفسية وعصبية','طوارئ','طب أسرة','خاصات'];
+// rotation names exactly as the admin listed them
+const ROTS=['الاشعه','الاطفال','الباطنة العامة','الجراحة العامة','الخاصات','الرمد','الطوارئ','النساء والتوليد','النفسية والعصبية','العناية والتخدير','الصدر','طب الاسرة','القلب والصدر','المسالك البولية'];
+const OLD=['الباطنة العامة','النساء والتوليد','الاطفال','الجراحة العامة','الطوارئ','الخاصات'];
+const Y1=OLD.slice(0,4),Y2=['العناية والتخدير','النفسية والعصبية','الطوارئ','طب الاسرة','الخاصات'];
+// spelling-insensitive key: alef/ta marbuta forms, "ال" and spaces are ignored
+const rkey=t=>String(t||'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').split(/\s+/).map(w=>w.replace(/^(و?)ال/,'$1')).join('');
+const ALIAS={'باطنة':'الباطنة العامة','تخدير':'العناية والتخدير','تخدير و عناية':'العناية والتخدير','مسالك':'المسالك البولية','اشعة':'الاشعه'};
+const RMAP=Object.fromEntries([...ROTS.map(n=>[rkey(n),n]),...Object.entries(ALIAS).map(([k,v])=>[rkey(k),v])]);
+const fixRot=n=>RMAP[rkey(n)]||String(n||'').trim();
 async function adminStart(){
   [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
-  L=await one('meta','lists')||{unis:[],rots:[...new Set([...OLD,...Y2])]};
+  L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
   home();
 }
 const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['list','القوايم',lists],['acc','الحسابات',accounts]];
@@ -154,7 +163,7 @@ async function edit(student){
   const save=async()=>{
     read();if(!s.name)return alert('اكتب الاسم.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
-    await saveStudent(s);await db.collection('notes').doc(s.id).set({text:$('f_note').value});
+    await Promise.all([saveStudent(s),db.collection('notes').doc(s.id).set({text:$('f_note').value})]);
     const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;
     let msg='تم الحفظ ✓';
     if(s.fp&&s.loginFp!==s.fp){try{if(await makeAccount(s))msg+='\nتم عمل حساب للطالب. اليوزر: '+s.fp+' وكلمة السر: '+DEFAULT_PW}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). اعمله من صفحة الحسابات.'}}
@@ -180,7 +189,7 @@ function generate(s,first){
   const at=k=>{const last=new Date(y,m+k,0).getDate();return new Date(y,m-1+k,Math.min(d,last))};
   const iso=x=>x.getFullYear()+'-'+pad(x.getMonth()+1)+'-'+pad(x.getDate());
   let i=Math.max(0,list.indexOf(first)),used=0;s.rotations=[];
-  while(used<12){const name=list[i++%list.length],len=Math.min(12-used,s.system==='old'?2:s.year===2?(name==='خاصات'?4:2):3);const e=at(used+len);e.setDate(e.getDate()-1);s.rotations.push({name,start:iso(at(used)),end:iso(e)});used+=len}
+  while(used<12){const name=list[i++%list.length],len=Math.min(12-used,s.system==='old'?2:s.year===2?(name==='الخاصات'?4:2):3);const e=at(used+len);e.setDate(e.getDate()-1);s.rotations.push({name,start:iso(at(used)),end:iso(e)});used+=len}
   s.end=s.rotations[s.rotations.length-1].end;
 }
 function requests(){
@@ -222,7 +231,7 @@ function lists(){
     const names=[...new Set([...L[key],...used()])].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ar'));
     return card(title,`<div class="row"><input id="new_${key}" placeholder="اسم جديد">${btn('إضافة',async()=>{const v=$('new_'+key).value.trim();if(!v)return;L[key]=[...new Set([...names,v])];await saveLists();lists()},'p')}</div>
     <div class="row"><label>دمج الاسم<select id="from_${key}">${opts(names,'')}</select></label><label>في الاسم<select id="to_${key}">${opts(names,'')}</select></label>${btn('دمج',async()=>{const a=$('from_'+key).value,b=$('to_'+key).value;if(a===b||!confirm('تغيير "'+a+'" إلى "'+b+'" عند كل الطلبة؟'))return;for(const s of S)if(rename(s,a,b))await saveStudent(s);L[key]=names.filter(x=>x!==a);await saveLists();lists()})}</div>`+table(['الاسم'],names.map(n=>[esc(n)])))};
-  page('list',()=>card('توحيد أسماء الجامعات',btn('توحيد الأسماء المتفق عليها',unifyUnis,'p'))+block('unis','الجامعات',()=>S.map(s=>s.uni),(s,a,b)=>s.uni===a&&(s.uni=b,true))
+  page('list',()=>card('توحيد أسماء الجامعات والروتيشنات',btn('توحيد الأسماء المتفق عليها',unifyUnis,'p'))+block('unis','الجامعات',()=>S.map(s=>s.uni),(s,a,b)=>s.uni===a&&(s.uni=b,true))
     +block('rots','الروتيشنات',()=>S.flatMap(s=>(s.rotations||[]).map(r=>r.name)),(s,a,b)=>{let c=false;(s.rotations||[]).forEach(r=>{if(r.name===a){r.name=b;c=true}});return c}));
 }
 /* ---------- accounts and import ---------- */
@@ -236,18 +245,24 @@ async function makeAccount(s){
   if(!fp){alert('الطالب ملوش رقم بصمة. اكتبه واحفظ الأول.');return}
   const email='s'+rand(14)+'@interns.app',pw=DEFAULT_PW;
   const cred=await auth2.createUserWithEmailAndPassword(email,pw);await auth2.signOut();
-  await removeLogin(s);
-  await db.collection('logins').doc(cred.user.uid).set({sid:s.id,must:true});
-  await db.collection('fpmap').doc(fp).set({email});
-  s.loginFp=fp;await saveStudent(s);return pw;
+  if(s.loginFp)await removeLogin(s);
+  s.loginFp=fp;
+  await Promise.all([db.collection('logins').doc(cred.user.uid).set({sid:s.id,must:true}),db.collection('fpmap').doc(fp).set({email}),saveStudent(s)]);
+  return pw;
 }
 const iso=v=>{const m=String(v||'').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);return m?m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]):''};
-const UNI_FIX={'6 اكتوبر':'جامعة 6 اكتوبر','جامعه اوكرانيا':'اوكرانيا','جامعة اوكرانيا':'اوكرانيا','جامعه روسيا':'روسيا','جامعة روسيا':'روسيا','مصر للعلوم و التكنولوجيا':'جامعة مصر للعلوم و التكنولوجيا'};
-const fixUni=u=>{const t=String(u||'').replace(/\s+/g,' ').trim();return UNI_FIX[t]||t};
+// university names exactly as the admin listed them; each old spelling is recognised by a keyword
+const UNIS=['الجامعة الحديثه للتكنولوجيا والمعلومات','اوكرانيا','جامعة 6 اكتوبر','روسيا','قيرغستان','السودان','جامعة الدلتا للعلوم والتكنولوجيا','جامعة الملك سلمان الدولية الاهلية','جامعة حورس','جامعة مصر للعلوم والتكنولوجيا'];
+const UKEY=['الحديث','وكرانيا','6 اكتوبر','روسيا','قيرغ','السودان','الدلتا','سلمان','حورس','مصر للعلوم'];
+const fixUni=u=>{const t=String(u||'').replace(/\s+/g,' ').trim(),i=UKEY.findIndex(k=>t.includes(k));return i<0?t:UNIS[i]};
 async function unifyUnis(){
-  if(!confirm('توحيد أسماء الجامعات عند كل الطلبة؟'))return;let n=0;
-  for(const s of S){const u=fixUni(s.uni);if(u!==s.uni){s.uni=u;await saveStudent(s);n++}}
-  L.unis=[...new Set([...L.unis,...S.map(x=>x.uni)].map(fixUni))].filter(Boolean);await saveLists();
+  if(!confirm('توحيد أسماء الجامعات والروتيشنات عند كل الطلبة؟'))return;let n=0,todo=[];
+  for(const s of S){let changed=false;const u=fixUni(s.uni);if(u!==s.uni){s.uni=u;changed=true}
+    for(const r of s.rotations||[]){const x=fixRot(r.name);if(x!==r.name){r.name=x;changed=true}}
+    if(changed){todo.push(saveStudent(s));n++}}
+  await Promise.all(todo);
+  L.rots=[...new Set([...ROTS,...L.rots.map(fixRot),...S.flatMap(s=>(s.rotations||[]).map(r=>r.name))])].filter(Boolean);
+  L.unis=[...new Set([...UNIS,...L.unis,...S.map(x=>x.uni)].map(fixUni))].filter(Boolean);await saveLists();
   alert('تم تعديل '+n+' طالب ✓');lists();
 }
 function convert(o){
@@ -259,7 +274,7 @@ function convert(o){
         if(month&&!pays[month])pays[month]=p;else extra.push('إيصال غير محدد الشهر: '+[x.receipt,x.date,x.amount].join(' '))}
       if(x.absM||x.absN)extra.push('غياب قديم '+(month||'')+' صباحي: '+(x.absM||0)+' نبطشيات: '+(x.absN||0))});
     const st=r.months.map(x=>iso(x.start)).filter(Boolean),en=r.months.map(x=>iso(x.end)).filter(Boolean);
-    rotations.push({name:r.name||'',start:st[0]||'',end:en[en.length-1]||''})});
+    rotations.push({name:fixRot(r.name),start:st[0]||'',end:en[en.length-1]||''})});
   const evacuated=typeof o.evacuated==='boolean'?o.evacuated:/تم الاخلاء|تم الإخلاء/.test(o.note||'');
   return{student:{id:'o'+o.id,name:o.name||'',fp:digits(o.fp),phone:o.phone||'',address:o.address||'',uni:fixUni(o.uni),system:/^(5\+2|2\+5|جديد)/.test(o.system)?'new':'old',year:/الثانية/.test(o.system)?2:1,start:iso(o.start),end:iso(o.end),fee,rotations,pays,evacuated},note:[o.note,...extra].filter(Boolean).join('\n')};
 }
