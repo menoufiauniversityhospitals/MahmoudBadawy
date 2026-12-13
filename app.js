@@ -22,6 +22,7 @@ const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+
 const thisMonth=()=>today().slice(0,7);
 const addMonth=(m,k)=>{const[y,x]=m.split('-').map(Number),d=new Date(y,x-1+k,1);return d.getFullYear()+'-'+pad(d.getMonth()+1)};
 const nextMonth=()=>addMonth(thisMonth(),1);
+const monthsSoFar=s=>monthsOf(s).filter(m=>m<=thisMonth());
 // every month from the student's start to end (or to this month if no end date)
 const monthsOf=s=>{if(!s.start)return[];const a=s.start.slice(0,7),b=s.end?s.end.slice(0,7):thisMonth(),r=[];for(let m=a;m<=b&&r.length<60;m=addMonth(m,1))r.push(m);return r};
 const windowOpen=()=>{const d=new Date().getDate();return d>=25&&d<=28};
@@ -128,7 +129,7 @@ async function studentStart(sid){
     }
     if(tab==='rot')m.innerHTML=card('الروتيشنات',table(['الروتيشن','من','إلى'],(s.rotations||[]).map(r=>[esc(r.name),dmy(r.start),dmy(r.end)])));
     if(tab==='abs'){const all_=await all(db.collection('absences').where('sid','==',sid)),a=all_.filter(x=>x.date),mo={};all_.filter(x=>x.monthly).forEach(x=>mo[x.month]=x);
-      const ms=monthsOf(s),sum=k=>ms.reduce((t,mm)=>t+(+mo[mm]?.[k]||0),0);
+      const ms=monthsSoFar(s),sum=k=>ms.reduce((t,mm)=>t+(+mo[mm]?.[k]||0),0);
       m.innerHTML=card('الغياب الشهري',table(['الشهر','غياب صباحي','غياب نبطشيات'],[...ms.map(mm=>[mm,mo[mm]?mo[mm].am:'—',mo[mm]?mo[mm].duty:'—']),['<b>الإجمالي</b>','<b>'+sum('am')+'</b>','<b>'+sum('duty')+'</b>']]))
         +(a.length?card('تفاصيل الغياب',table(['التاريخ','النوع'],a.sort((x,y)=>y.date.localeCompare(x.date)).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي']))):'')}
     if(tab==='me')m.innerHTML=card('بياناتي',table(['البيان','التفاصيل'],[['الاسم',s.name],['رقم البصمة',s.fp],['الجامعة',s.uni],['بداية التدريب',dmy(s.start)],['نهاية التدريب',dmy(s.end)]].map(([a,b])=>[a,esc(b)])))+card('الموبايل والعنوان',
@@ -212,7 +213,7 @@ async function edit(student){
     alert(msg);return true};
   const saveAbs=async()=>{
     read();const b=db.batch(),n=v=>v===''||v==null?null:+v;
-    for(const m of monthsOf(s)){const v=mab[m]||{},am=n(v.am),duty=n(v.duty);
+    for(const m of monthsSoFar(s)){const v=mab[m]||{},am=n(v.am),duty=n(v.duty);
       if([am,duty].some(x=>x!==null&&(!Number.isInteger(x)||x<0)))return alert('الغياب لازم يكون رقم صحيح من صفر فأكثر (شهر '+m+').');
       const ref=db.collection('absences').doc(s.id+'_m_'+m);
       if(am===null&&duty===null)b.delete(ref);else b.set(ref,{sid:s.id,month:m,monthly:true,am:am||0,duty:duty||0})}
@@ -242,7 +243,7 @@ async function edit(student){
         draw()},'d')]))
       +`<div class="row"><label>الشهر<input type="month" id="am" value="${nextPayMonth(s.pays)}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label>
       ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');if(s.pays[m])return alert('الشهر متسجل.');if(s.fee&&amount!==s.fee&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;{const d=dupReceipt(receipt,{sid:s.id,pays:s.pays});if(d)return alert('رقم الوصل '+receipt+' متسجل قبل كده عند '+d+'. مينفعش يتكرر.')}s.fee=s.fee||amount;s.pays[m]={receipt,date,amount};draw()})}</div><p>اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
-    +(student?card('الغياب الشهري',(monthsOf(s).length?table(['الشهر','غياب صباحي','غياب نبطشيات'],monthsOf(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
+    +(student?card('الغياب الشهري',(monthsSoFar(s).length?table(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<select id="dutym">${opts(dutyMonths(),dmon)}</select></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
     +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
     if(student){$('dutym').onchange=e=>{dmon=e.target.value;loadDuty(dmon)};loadDuty(dmon)}
