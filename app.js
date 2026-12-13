@@ -1,0 +1,268 @@
+const CFG={apiKey:"AIzaSyCEua64JroOpW_1zgdTte8HA_aYPRRtk9w",authDomain:"interns-program.firebaseapp.com",projectId:"interns-program",storageBucket:"interns-program.firebasestorage.app",messagingSenderId:"751304195248",appId:"1:751304195248:web:f89729f91dbfc3df688f75"};
+const ADMIN='mD6luyDxEaSn6baoBYNdHqa6gB12';
+firebase.initializeApp(CFG);
+const auth=firebase.auth(),db=firebase.firestore();
+// second app: creating a student account must not sign the admin out
+const auth2=firebase.initializeApp(CFG,'second').auth();
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const digits=s=>String(s??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
+const money=n=>Number(n||0).toLocaleString('en-US');
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const thisMonth=()=>today().slice(0,7);
+const addMonth=(m,k)=>{const[y,x]=m.split('-').map(Number),d=new Date(y,x-1+k,1);return d.getFullYear()+'-'+pad(d.getMonth()+1)};
+const nextMonth=()=>addMonth(thisMonth(),1);
+const windowOpen=()=>{const d=new Date().getDate();return d>=25&&d<=28};
+const dmy=v=>v?v.split('-').reverse().join('/'):'';
+const rand=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x%10).join('');
+const all=async q=>(await q.get()).docs.map(d=>({id:d.id,...d.data()}));
+const one=async(c,id)=>{const d=await db.collection(c).doc(id).get();return d.exists?{id,...d.data()}:null};
+const opts=(list,sel)=>list.map(x=>{const[v,l]=Array.isArray(x)?x:[x,x];return`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(l)}</option>`}).join('');
+const table=(head,rows)=>rows.length?`<div class="tw"><table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<p>لا توجد بيانات.</p>';
+// buttons are wired by name so no user data ever goes into an onclick string
+let acts={};
+const btn=(label,fn,cls='')=>{const k='a'+Object.keys(acts).length;acts[k]=fn;return`<button class="${cls}" data-a="${k}">${label}</button>`};
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;try{await acts[b.dataset.a]()}catch(x){console.error(x);alert('حصل خطأ: '+(x.code||x.message))}b.disabled=false});
+
+/* ---------- login ---------- */
+function loginView(msg=''){
+  acts={};
+  $('app').innerHTML=`<header><b>برنامج أطباء الامتياز</b></header><div style="max-width:360px;margin:30px auto;padding:10px"><div class="c">
+  <label>رقم البصمة (الأدمن يكتب الإيميل)<input id="u" autocomplete="username"></label>
+  <label>كلمة السر<input id="pw" type="password" autocomplete="current-password"></label>
+  ${btn('دخول',login,'p')}<div class="warn">${esc(msg)}</div></div></div>`;
+}
+async function login(){
+  let u=digits($('u').value),pw=$('pw').value;
+  try{
+    if(!u.includes('@')){const m=await one('fpmap',u.replace(/\//g,''));if(!m)throw 0;u=m.email}
+    await auth.signInWithEmailAndPassword(u,pw);
+  }catch(x){loginView('البيانات غير صحيحة أو مفيش اتصال.')}
+}
+auth.onAuthStateChanged(async user=>{
+  if(!user)return loginView();
+  try{
+    if(user.uid===ADMIN)return await adminStart();
+    const l=await one('logins',user.uid);
+    if(!l){await auth.signOut();return loginView('الحساب غير مفعل. كلم الأدمن.')}
+    if(l.must)return passwordView(user);
+    await studentStart(l.sid);
+  }catch(x){console.error(x);loginView('تعذر تحميل البيانات: '+(x.code||x.message))}
+});
+function passwordView(user){
+  acts={};
+  $('app').innerHTML=`<header><b>غير كلمة السر</b></header><div class="c" style="max-width:360px;margin:30px auto">
+  <label>كلمة سر جديدة (6 على الأقل)<input id="n1" type="password"></label><label>اكتبها تاني<input id="n2" type="password"></label>
+  ${btn('حفظ',async()=>{if($('n1').value.length<6||$('n1').value!==$('n2').value)return alert('راجع كلمة السر.');await user.updatePassword($('n1').value);await db.collection('logins').doc(user.uid).update({must:false});location.reload()},'p')}</div>`;
+}
+
+/* ---------- shared ---------- */
+function shell(title,tabs,cur){
+  acts={};
+  $('app').innerHTML=`<header><b>${esc(title)}</b>${btn('خروج',()=>auth.signOut())}</header><div class="wrap"><nav>${tabs.map(([k,l,fn])=>btn(l,fn,k===cur?'p':'')).join('')}</nav><main id="m"></main></div>`;
+}
+const card=(title,html)=>`<div class="c"><h2>${title}</h2>${html}</div>`;
+// same rules as the old program
+function checkDuties(group,d,month){
+  if(d.some(x=>!x.date))return'أدخل تواريخ النبطشيات الأربعة.';
+  if(d.some(x=>x.date.slice(0,7)!==month))return'كل التواريخ لازم تكون داخل الشهر.';
+  if(new Set(d.map(x=>x.date)).size!==4)return'لا يمكن تكرار التاريخ.';
+  if(d.filter(x=>x.type==='mid').length!==2)return'لازم 2 ميد و2 مبيت.';
+  const am=group==='sat'?[6,0,1]:[2,3,4],last=group==='sat'?1:4,prev=group==='sat'?5:1,day=s=>new Date(s+'T12:00:00').getDay();
+  for(const x of d){const w=day(x.date);
+    if(x.type==='mid'&&am.includes(w))return'الميد لا يكون في يوم صباحي: '+dmy(x.date);
+    if(x.type==='overnight'&&am.includes(w)&&w!==last)return'المبيت لا يكون في يوم صباحي إلا آخر يوم في المجموعة: '+dmy(x.date);
+    if(x.type==='overnight'&&w===prev)return'المبيت لا يكون في اليوم السابق للصباحي: '+dmy(x.date);}
+  const s=d.map(x=>x.date).sort();
+  for(let i=1;i<4;i++){let n=0;const c=new Date(s[i-1]+'T12:00:00'),end=new Date(s[i]+'T12:00:00');c.setDate(c.getDate()+1);
+    while(c<end){if(am.includes(c.getDay()))n++;c.setDate(c.getDate()+1)}
+    if(n!==3)return'لازم 3 أيام صباحي بالضبط بين كل نبطشية والتالية.';}
+  return'';
+}
+function dutyForm(sid,month,cur,editable){
+  const c=cur||{group:'sat',duties:[]},dis=editable?'':'disabled';
+  return`<label>مجموعة الصباحي<select id="grp" ${dis}>${opts([['sat','السبت والأحد والاثنين'],['tue','الثلاثاء والأربعاء والخميس']],c.group)}</select></label>
+  ${[0,1,2,3].map(i=>`<div class="row"><input type="date" id="dd${i}" ${dis} value="${esc(c.duties[i]?.date||'')}" min="${month}-01" max="${month}-31"><select id="dt${i}" ${dis}>${opts([['mid','ميد 1م–7م'],['overnight','مبيت 7م–8ص']],c.duties[i]?.type||(i<2?'mid':'overnight'))}</select></div>`).join('')}
+  ${editable?btn('حفظ النبطشيات',async()=>{const group=$('grp').value,duties=[0,1,2,3].map(i=>({date:$('dd'+i).value,type:$('dt'+i).value}));const e=checkDuties(group,duties,month);if(e)return alert(e);await db.collection('duties').doc(sid+'_'+month).set({sid,month,group,duties});alert('تم الحفظ ✓')},'p'):''}`;
+}
+
+/* ---------- student ---------- */
+async function studentStart(sid){
+  const s=await one('students',sid);
+  if(!s)return loginView('لا توجد بيانات لهذا الحساب.');
+  const go=async tab=>{
+    shell(s.name,[['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
+    const m=$('m');
+    if(tab==='duty'){
+      const nm=nextMonth(),open=windowOpen();
+      const[now,next]=await Promise.all([one('duties',sid+'_'+thisMonth()),one('duties',sid+'_'+nm)]);
+      m.innerHTML=card('نبطشيات '+thisMonth(),table(['التاريخ','النوع'],(now?.duties||[]).map(d=>[dmy(d.date),d.type==='mid'?'ميد':'مبيت'])))+card('الشهر الجديد '+nm,`<p>${open?'التعديل مفتوح لحد يوم 28.':'التعديل بيفتح من يوم 25 لـ28.'}</p>`+dutyForm(sid,nm,next,open));
+    }
+    if(tab==='pay'){
+      const reqs=await all(db.collection('requests').where('sid','==',sid));
+      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${thisMonth()}"></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>المبلغ<input type="number" id="pa" value="${s.fee||''}"></label>
+      ${btn('إرسال للتأكيد',async()=>{const month=$('pm').value,receipt=digits($('pr').value),date=$('pd').value,amount=+$('pa').value;if(!month||!receipt||!date||!(amount>0))return alert('املا كل الخانات.');if(s.fee&&amount!==s.fee)return alert('المبلغ المطلوب '+money(s.fee));if(s.pays?.[month]||reqs.some(r=>r.month===month&&r.status==='pending'))return alert('الشهر ده متسجل أو مستني التأكيد.');await db.collection('requests').add({sid,name:s.name,month,receipt,date,amount,status:'pending'});await go('pay')},'p')}`)
+      +card('إيصالاتي',table(['الشهر','الوصل','المبلغ','الحالة'],[...reqs.map(r=>[r.month,esc(r.receipt),money(r.amount),r.status==='no'?'<span class="warn">مرفوض: '+esc(r.reason)+'</span>':'مستني التأكيد']),...Object.entries(s.pays||{}).sort().reverse().map(([k,p])=>[k,esc(p.receipt),money(p.amount),'متأكد ✓'])]));
+    }
+    if(tab==='rot')m.innerHTML=card('الروتيشنات',table(['الروتيشن','من','إلى'],(s.rotations||[]).map(r=>[esc(r.name),dmy(r.start),dmy(r.end)])));
+    if(tab==='abs'){const a=await all(db.collection('absences').where('sid','==',sid));m.innerHTML=card('الغياب',table(['التاريخ','النوع'],a.sort((x,y)=>y.date.localeCompare(x.date)).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي'])))}
+    if(tab==='me')m.innerHTML=card('بياناتي',table(['البيان','التفاصيل'],[['الاسم',s.name],['رقم البصمة',s.fp],['الموبايل',s.phone],['العنوان',s.address],['الجامعة',s.uni],['بداية التدريب',dmy(s.start)],['نهاية التدريب',dmy(s.end)]].map(([a,b])=>[a,esc(b)])));
+  };
+  await go('duty');
+}
+
+/* ---------- admin ---------- */
+let S=[],L={unis:[],rots:[]},R=[];
+const OLD=['الباطنة العامة','النساء والتوليد','الأطفال','الجراحة العامة','الطوارئ','خاصات'];
+const Y1=OLD.slice(0,4),Y2=['تخدير وعناية','نفسية وعصبية','طوارئ','طب أسرة','خاصات'];
+async function adminStart(){
+  [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
+  L=await one('meta','lists')||{unis:[],rots:[...new Set([...OLD,...Y2])]};
+  home();
+}
+const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['list','القوايم',lists],['acc','الحسابات',accounts]];
+const page=(tab,html)=>{shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=html()};
+const saveStudent=async s=>{const{id,...d}=s;await db.collection('students').doc(id).set(d)};
+const saveLists=()=>db.collection('meta').doc('lists').set({unis:L.unis,rots:L.rots});
+const active=()=>S.filter(s=>!s.evacuated);
+const exempt=s=>Object.values(s.pays||{}).some(p=>/[أا]مر دفع/.test(p.receipt||''));
+const inTraining=(s,m)=>s.start&&s.start.slice(0,7)<=m&&(!s.end||s.end.slice(0,7)>=m);
+const unpaid=m=>active().filter(s=>inTraining(s,m)&&!s.pays?.[m]&&!exempt(s));
+const ended=()=>active().filter(s=>s.end&&s.end<today());
+function home(){
+  page('home',()=>`<div class="row">${[['إيصالات مستنية',R.length,requests],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  +card('انتهى تدريبهم',table(['الطالب','النهاية',''],ended().map(s=>[esc(s.name),dmy(s.end),btn('فتح ملفه',()=>edit(s))])))
+  +(S.length?'':card('البداية','<p>مفيش طلبة لسه. روح لـ"الحسابات" واستورد بيانات البرنامج القديم.</p>')));
+}
+function students(mode){
+  page('st',()=>card(mode==='ended'?'انتهى تدريبهم':'الطلبة',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev"><option value="">الحاليين</option><option value="1">تم الإخلاء</option></select></label>${btn('＋ طالب جديد',()=>edit(null),'p')}</div><div id="lst"></div>`));
+  const draw=()=>{const q=$('q').value.trim(),ev=!!$('ev').value,list=(mode==='ended'?ended():S.filter(s=>!!s.evacuated===ev)).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+    $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','النهاية',''],list.map(s=>[esc(s.name),esc(s.fp),esc(s.uni),dmy(s.end),btn('فتح',()=>edit(s))]))};
+  $('q').oninput=draw;$('ev').onchange=draw;draw();
+}
+async function edit(student){
+  const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false};
+  const month=nextMonth();
+  const[note,duty]=student?await Promise.all([one('notes',s.id),one('duties',s.id+'_'+month)]):[null,null];
+  const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
+  const read=()=>{F.forEach(([k,,t])=>s[k]=t==='number'?+$('f_'+k).value:t==='date'?$('f_'+k).value:digits($('f_'+k).value));s.uni=$('f_uni').value;s.system=$('f_sys').value;s.year=+$('f_year').value;
+    s.rotations=s.rotations.map((r,i)=>({name:$('rn'+i).value,start:$('rs'+i).value,end:$('re'+i).value}))};
+  const save=async()=>{
+    read();if(!s.name)return alert('اكتب الاسم.');
+    if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
+    await saveStudent(s);await db.collection('notes').doc(s.id).set({text:$('f_note').value});
+    const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;alert('تم الحفظ ✓');return true};
+  const draw=()=>{
+    page('st',()=>card(esc(s.name||'طالب جديد'),`<div class="row">${F.map(([k,l,t])=>`<label>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(s[k]||'')}"></label>`).join('')}
+      <label>الجامعة<select id="f_uni">${opts(['',...new Set([...L.unis,s.uni].filter(Boolean))],s.uni)}</select></label>
+      <label>النظام<select id="f_sys">${opts([['old','قديم'],['new','جديد']],s.system)}</select></label>
+      <label>السنة (للجديد)<select id="f_year">${opts([['1','1'],['2','2']],String(s.year))}</select></label></div>
+      <label>ملحوظات (إنت بس اللي تشوفها)<textarea id="f_note">${esc(note?.text||'')}</textarea></label>`)
+    +card('الروتيشنات',s.rotations.map((r,i)=>`<div class="row"><select id="rn${i}">${opts([...new Set([...L.rots,r.name])],r.name)}</select><input type="date" id="rs${i}" value="${r.start}"><input type="date" id="re${i}" value="${r.end}">${btn('✕',()=>{read();s.rotations.splice(i,1);draw()},'d')}</div>`).join('')
+      +`<div class="row">${btn('＋ دورة',()=>{read();s.rotations.push({name:L.rots[0],start:'',end:''});draw()})}<label>أول روتيشن<select id="first">${opts(s.system==='old'?OLD:s.year===2?Y2:Y1,'')}</select></label>${btn('توزيع تلقائي من تاريخ البداية',()=>{const first=$('first').value;read();if(!s.start)return alert('حدد بداية التدريب.');generate(s,first);draw()})}</div>`)
+    +card('المدفوعات',table(['الشهر','الوصل','التاريخ','المبلغ',''],Object.entries(s.pays).sort().map(([k,p])=>[k,esc(p.receipt),dmy(p.date),money(p.amount),btn('حذف',()=>{if(confirm('حذف إيصال '+k+'؟')){read();delete s.pays[k];draw()}},'d')]))
+      +`<div class="row"><label>الشهر<input type="month" id="am" value="${thisMonth()}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label>
+      ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');if(s.pays[m])return alert('الشهر متسجل.');if(s.fee&&amount!==s.fee&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;if(!$('ak').value&&S.some(x=>x.id!==s.id&&Object.values(x.pays||{}).some(p=>p.receipt===receipt))&&!confirm('رقم الوصل مستخدم لطالب تاني. تكمل؟'))return;s.fee=s.fee||amount;s.pays[m]={receipt,date,amount};draw()})}</div><p>اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
+    +(student?card('النبطشيات الافتراضية '+month,dutyForm(s.id,month,duty,true)):'')
+    +`<div class="row">${btn('حفظ الطالب',save,'p')}${btn(s.evacuated?'إلغاء الإخلاء':'تم الإخلاء',async()=>{s.evacuated=!s.evacuated;if(await save())draw();else s.evacuated=!s.evacuated})}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
+  };
+  draw();
+}
+function generate(s,first){
+  const list=s.system==='old'?OLD:s.year===2?Y2:Y1,[y,m,d]=s.start.split('-').map(Number);
+  const at=k=>{const last=new Date(y,m+k,0).getDate();return new Date(y,m-1+k,Math.min(d,last))};
+  const iso=x=>x.getFullYear()+'-'+pad(x.getMonth()+1)+'-'+pad(x.getDate());
+  let i=Math.max(0,list.indexOf(first)),used=0;s.rotations=[];
+  while(used<12){const name=list[i++%list.length],len=Math.min(12-used,s.system==='old'?2:s.year===2?(name==='خاصات'?4:2):3);const e=at(used+len);e.setDate(e.getDate()-1);s.rotations.push({name,start:iso(at(used)),end:iso(e)});used+=len}
+  s.end=s.rotations[s.rotations.length-1].end;
+}
+function requests(){
+  const done=async(r,ok)=>{
+    const s=S.find(x=>x.id===r.sid);
+    if(ok){if(!s)return alert('الطالب غير موجود.');if(s.pays?.[r.month])return alert('الشهر ده متسجل له إيصال بالفعل. ارفض الطلب.');
+      if(S.some(x=>x.id!==s.id&&Object.values(x.pays||{}).some(p=>p.receipt===r.receipt))&&!confirm('رقم الوصل مستخدم لطالب تاني. تأكد؟'))return;
+      s.pays=s.pays||{};s.pays[r.month]={receipt:r.receipt,date:r.date,amount:r.amount};s.fee=s.fee||r.amount;await saveStudent(s);await db.collection('requests').doc(r.id).delete()}
+    else{const reason=prompt('سبب الرفض:');if(!reason)return;await db.collection('requests').doc(r.id).update({status:'no',reason})}
+    R=R.filter(x=>x.id!==r.id);requests()};
+  page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطالب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(r.month),esc(r.receipt),dmy(r.date),money(r.amount)+(s?.fee&&s.fee!==r.amount?' <span class="warn">(المطلوب '+money(s.fee)+')</span>':''),btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
+}
+async function absences(month=thisMonth()){
+  const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
+  page('abs',()=>card('تسجيل غياب',`<div class="row"><label>الطالب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;await db.collection('absences').doc(s.id+'_'+date+'_'+kind).set({sid:s.id,date,kind});await absences(date.slice(0,7))},'p')}</div>`)
+  +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label>`+table(['الطالب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await absences(month)},'d')]))+exportBar()));
+  $('mo').onchange=e=>absences(e.target.value);
+}
+function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>print())}${btn('تصدير Excel',()=>{
+  const q=v=>{v=v.trim();if(/^0\d+$/.test(v))return'="'+v+'"';if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
+  const rows=[...document.querySelectorAll('#m table tr')].map(tr=>[...tr.cells].filter(c=>!c.querySelector('button')).map(c=>q(c.textContent)).join(','));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\r\n')],{type:'text/csv'}));a.download='report.csv';a.click()})}</div>`}
+async function report(kind='unpaid',month=thisMonth()){
+  const duties=kind==='duty'?await all(db.collection('duties').where('month','==',month)):[];
+  let head=[],rows=[],foot='';const by=(a,b)=>(a.uni||'').localeCompare(b.uni||'','ar')||a.name.localeCompare(b.name,'ar');
+  const list=[...active()].sort(by);
+  if(kind==='unpaid'){head=['الاسم','الجامعة','الموبايل','تنبيه'];rows=unpaid(month).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو التكرم بسداد إيصال شهر '+month+'. شكرًا.'),'_blank')})])}
+  if(kind==='paid'){head=['الاسم','الجامعة','الوصل','المبلغ'];const p=[...S].sort(by).filter(s=>s.pays?.[month]);rows=p.map(s=>[esc(s.name),esc(s.uni),esc(s.pays[month].receipt),money(s.pays[month].amount)]);foot=`<b>الإجمالي: ${money(p.reduce((a,s)=>a+ +s.pays[month].amount,0))}</b>`}
+  if(kind==='uni'){head=['الجامعة','العدد'];const c={};list.forEach(s=>c[s.uni||'—']=(c[s.uni||'—']||0)+1);rows=Object.entries(c).map(([u,n])=>[esc(u),n]);foot=`<b>الإجمالي: ${list.length}</b>`}
+  if(kind==='all'){head=['الاسم','الجامعة','البداية','النهاية'];rows=list.map(s=>[esc(s.name),esc(s.uni),dmy(s.start),dmy(s.end)])}
+  if(kind==='rot'){head=['الروتيشن','الاسم','الجامعة','من','إلى'];rows=list.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.start.slice(0,7)<=month&&r.end.slice(0,7)>=month).map(r=>[esc(r.name),esc(s.name),esc(s.uni),dmy(r.start),dmy(r.end)])).sort((a,b)=>a[0].localeCompare(b[0],'ar'))}
+  if(kind==='duty'){head=['التاريخ','النوع','الاسم'];rows=duties.flatMap(d=>d.duties.map(x=>[x.date,x.type==='mid'?'ميد':'مبيت',S.find(s=>s.id===d.sid)?.name||''])).sort().map(([a,b,c])=>[dmy(a),b,esc(c)])}
+  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['duty','كشف النبطشيات']],kind)}</select><input type="month" id="rmo" value="${month}"></div><p>${month} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
+  $('rk').onchange=$('rmo').onchange=()=>report($('rk').value,$('rmo').value);
+}
+function lists(){
+  const block=(key,title,used,rename)=>{
+    const names=[...new Set([...L[key],...used()])].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ar'));
+    return card(title,`<div class="row"><input id="new_${key}" placeholder="اسم جديد">${btn('إضافة',async()=>{const v=$('new_'+key).value.trim();if(!v)return;L[key]=[...new Set([...names,v])];await saveLists();lists()},'p')}</div>
+    <div class="row"><label>دمج الاسم<select id="from_${key}">${opts(names,'')}</select></label><label>في الاسم<select id="to_${key}">${opts(names,'')}</select></label>${btn('دمج',async()=>{const a=$('from_'+key).value,b=$('to_'+key).value;if(a===b||!confirm('تغيير "'+a+'" إلى "'+b+'" عند كل الطلبة؟'))return;for(const s of S)if(rename(s,a,b))await saveStudent(s);L[key]=names.filter(x=>x!==a);await saveLists();lists()})}</div>`+table(['الاسم'],names.map(n=>[esc(n)])))};
+  page('list',()=>block('unis','الجامعات',()=>S.map(s=>s.uni),(s,a,b)=>s.uni===a&&(s.uni=b,true))
+    +block('rots','الروتيشنات',()=>S.flatMap(s=>(s.rotations||[]).map(r=>r.name)),(s,a,b)=>{let c=false;(s.rotations||[]).forEach(r=>{if(r.name===a){r.name=b;c=true}});return c}));
+}
+/* ---------- accounts and import ---------- */
+async function removeLogin(s){
+  for(const l of await all(db.collection('logins').where('sid','==',s.id)))await db.collection('logins').doc(l.id).delete();
+  if(s.loginFp)await db.collection('fpmap').doc(s.loginFp).delete();
+}
+async function makeAccount(s){
+  const fp=String(s.fp||'').replace(/\//g,'');
+  if(!fp){alert('الطالب ملوش رقم بصمة. اكتبه واحفظ الأول.');return}
+  const email='s'+rand(14)+'@interns.app',pw=rand(8);
+  const cred=await auth2.createUserWithEmailAndPassword(email,pw);await auth2.signOut();
+  await removeLogin(s);
+  await db.collection('logins').doc(cred.user.uid).set({sid:s.id,must:true});
+  await db.collection('fpmap').doc(fp).set({email});
+  s.loginFp=fp;await saveStudent(s);return pw;
+}
+const iso=v=>{const m=String(v||'').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);return m?m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]):''};
+function convert(o){
+  const pays={},rotations=[],extra=[];let fee=0;
+  (o.rotations||[]).forEach(r=>{let prev=null;
+    r.months.forEach(x=>{const own=iso(x.start).slice(0,7),month=own||(prev?addMonth(prev,1):iso(x.date).slice(0,7));prev=month||prev;
+      if(x.receipt||x.amount){const amount=parseFloat(String(x.amount).replace(/,/g,''))||0;fee=fee||amount;
+        const p={receipt:String(x.receipt||''),date:iso(x.date),amount};
+        if(month&&!pays[month])pays[month]=p;else extra.push('إيصال غير محدد الشهر: '+[x.receipt,x.date,x.amount].join(' '))}
+      if(x.absM||x.absN)extra.push('غياب قديم '+(month||'')+' صباحي: '+(x.absM||0)+' نبطشيات: '+(x.absN||0))});
+    const st=r.months.map(x=>iso(x.start)).filter(Boolean),en=r.months.map(x=>iso(x.end)).filter(Boolean);
+    rotations.push({name:r.name||'',start:st[0]||'',end:en[en.length-1]||''})});
+  const evacuated=typeof o.evacuated==='boolean'?o.evacuated:/تم الاخلاء|تم الإخلاء/.test(o.note||'');
+  return{student:{id:'o'+o.id,name:o.name||'',fp:digits(o.fp),phone:o.phone||'',address:o.address||'',uni:(o.uni||'').trim(),system:/^(5\+2|2\+5|جديد)/.test(o.system)?'new':'old',year:/الثانية/.test(o.system)?2:1,start:iso(o.start),end:iso(o.end),fee,rotations,pays,evacuated},note:[o.note,...extra].filter(Boolean).join('\n')};
+}
+function accounts(){
+  const need=()=>active().filter(s=>s.fp&&!s.loginFp);
+  page('acc',()=>card('استيراد من البرنامج القديم',`<p>اختار ملف البرنامج القديم (html). الطلبة الموجودين مش هيتكتب عليهم.</p><input type="file" id="imp" accept=".html">`)
+  +card('حسابات الطلبة',`<p>من غير حساب: ${need().length} · من غير رقم بصمة: ${active().filter(s=>!s.fp).length}</p>${btn('إنشاء الحسابات',async()=>{
+    const made=[];let err='';
+    try{for(const s of need()){if(S.some(x=>x!==s&&x.loginFp===s.fp))continue;const p=await makeAccount(s);made.push([esc(s.name),esc(s.fp),p])}}catch(x){err=x.code||x.message}
+    $('out').innerHTML=(err?`<p class="warn">وقف بسبب: ${esc(err)}. اطبع اللي اتعمل، وكمل بعد ساعة.</p>`:'')+'<p class="warn">اطبع أو صدّر القايمة دلوقتي، كلمات السر مش هتظهر تاني.</p>'+table(['الاسم','البصمة','كلمة السر المؤقتة'],made)+exportBar()},'p')}<div id="out"></div>`));
+  $('imp').onchange=async e=>{
+    try{
+      const m=(await e.target.files[0].text()).match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/);
+      const list=JSON.parse(m[1]).students.map(convert).filter(x=>!S.some(s=>s.id===x.student.id));
+      if(!confirm('استيراد '+list.length+' طالب؟'))return;
+      for(const x of list){await saveStudent(x.student);await db.collection('notes').doc(x.student.id).set({text:x.note});S.push(x.student)}
+      L.unis=[...new Set([...L.unis,...S.map(s=>s.uni)])].filter(Boolean);L.rots=[...new Set([...L.rots,...S.flatMap(s=>s.rotations.map(r=>r.name))])].filter(Boolean);await saveLists();
+      alert('تم استيراد '+list.length+' طالب ✓');home();
+    }catch(x){console.error(x);alert('تعذر الاستيراد: '+(x.code||x.message))}
+  };
+}
