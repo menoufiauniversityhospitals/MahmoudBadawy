@@ -271,12 +271,13 @@ function students(mode){
 }
 async function edit(student){
   if(student){const fresh=await one('students',student.id);if(fresh){Object.assign(student,fresh)}}
-  const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active'};
+  const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,months:12,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active'};
+  if(student)s.months=durOf(s);
   const month=nextMonth();
   const[note,duty]=student?await Promise.all([one('notes',s.id),one('duties',s.id+'_'+month)]):[null,null];
   const mab={};if(student)(await all(db.collection('absences').where('sid','==',s.id))).filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
   const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['extra','موبايلات إضافية'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
-  const read=()=>{F.forEach(([k,,t])=>s[k]=t==='number'?+$('f_'+k).value:t==='date'?$('f_'+k).value:digits($('f_'+k).value));s.extraPhones=s.extra.split(/[-،,\s]+/).filter(Boolean);delete s.extra;s.uni=$('f_uni').value;s.system=$('f_sys').value;s.year=+$('f_year').value;s.status=$('f_status').value;s.evacuated=s.status==='evacuated';
+  const read=()=>{F.forEach(([k,,t])=>s[k]=t==='number'?+$('f_'+k).value:t==='date'?$('f_'+k).value:digits($('f_'+k).value));s.extraPhones=s.extra.split(/[-،,\s]+/).filter(Boolean);delete s.extra;s.uni=$('f_uni').value;s.system=$('f_sys').value;s.year=+$('f_year').value;s.months=+$('f_dur').value||12;s.status=$('f_status').value;s.evacuated=s.status==='evacuated';
     s.rotations=s.rotations.map((r,i)=>({name:$('rn'+i).value,start:$('rs'+i).value,end:$('re'+i).value}));
     document.querySelectorAll('.ma').forEach(i=>{const m=i.dataset.m;(mab[m]=mab[m]||{})[i.dataset.k]=i.value})};
   const save=async()=>{
@@ -302,7 +303,7 @@ async function edit(student){
     await db.collection('students').doc(s.id).update({suspended:v});
     read();s.suspended=v;const i=S.findIndex(x=>x.id===s.id);if(i>=0)S[i].suspended=v;
     alert(v?'تم إيقاف الحساب ✓':'تم تشغيل الحساب ✓');draw()};
-  let dmon=month;
+  let dmon=month,firstRot='';
   const dutyMonths=()=>[...new Set([...monthsOf(s),addMonth(thisMonth(),-1),thisMonth(),month])].filter(x=>x<=month).sort().reverse();
   const loadDuty=async m=>{if(!$('dutybox'))return;$('dutybox').innerHTML='<p>جاري التحميل…</p>';const d=await one('duties',s.id+'_'+m);if(dmon!==m||!$('dutybox'))return;adminDutyForm(s.id,m,d,s.rotations)};
   // change the number of months a receipt covers (months of one receipt = consecutive months with the same receipt number)
@@ -318,11 +319,12 @@ async function edit(student){
     page('st',()=>card(esc(s.name||'طالب جديد')+(s.suspended?' <span class="warn">(الحساب موقوف)</span>':''),`<div class="row">${F.map(([k,l,t])=>`<label>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(k==='extra'?(s.extraPhones||[]).join(' - '):s[k]||'')}"></label>`).join('')}
       <label>الجامعة<select id="f_uni">${opts(['',...new Set([...L.unis,s.uni].filter(Boolean))],s.uni)}</select></label>
       <label>النظام<select id="f_sys">${opts([['old','قديم'],['new','جديد']],s.system)}</select></label>
+      <label>مدة التدريب<select id="f_dur">${opts(Array.from({length:24},(_,i)=>[String(i+1),(i+1)+' شهر']),String(s.months||12))}</select></label>
       <label>السنة (للجديد)<select id="f_year">${opts([['1','1'],['2','2']],String(s.year))}</select></label>
       <label>الحالة<select id="f_status">${opts(STATUS,stOf(s))}</select></label></div>
       <label>ملحوظات (إنت بس اللي تشوفها)<textarea id="f_note">${esc(note?.text||'')}</textarea></label>`)
     +card('الروتيشنات',s.rotations.map((r,i)=>`<div class="row"><select id="rn${i}">${opts([...new Set([...L.rots,r.name])],r.name)}</select><input type="date" id="rs${i}" value="${r.start}"><input type="date" id="re${i}" value="${r.end}">${btn('✕',()=>{read();s.rotations.splice(i,1);draw()},'d')}</div>`).join('')
-      +`<div class="row">${btn('＋ دورة',()=>{read();s.rotations.push({name:L.rots[0],start:'',end:''});draw()})}<label>أول روتيشن<select id="first">${opts(s.system==='old'?OLD:s.year===2?Y2:Y1,'')}</select></label>${btn('توزيع تلقائي من تاريخ البداية',()=>{const first=$('first').value;read();if(!s.start)return alert('حدد بداية التدريب.');generate(s,first);draw()})}</div>`)
+      +`<div class="row">${btn('＋ دورة',()=>{read();s.rotations.push({name:L.rots[0],start:'',end:''});draw()})}<label>أول روتيشن<select id="first">${opts(s.system==='old'?OLD:s.year===2?Y2:Y1,firstRot)}</select></label>${btn('توزيع تلقائي من تاريخ البداية',()=>{firstRot=$('first').value;read();if(!s.start)return alert('حدد بداية التدريب.');if(s.rotations.length&&!confirm('الروتيشنات الحالية هتتبدل بتوزيع جديد. تكمل؟'))return;generate(s,firstRot);draw()})}</div>`)
     +card('المدفوعات',table(['الشهر','الوصل','التاريخ','المبلغ',''],Object.entries(s.pays).sort().map(([k,p])=>[k,esc(p.receipt),dmy(p.date),money(p.amount),btn('تعديل المدة',editSpan(k))+' '+btn('حذف',()=>{if(!confirm('حذف إيصال '+k+'؟'))return;read();
         const later=[];for(let m=addMonth(k,1);s.pays[m];m=addMonth(m,1))later.push(m);delete s.pays[k];
         if(later.length){let prev=k;for(const m of later){s.pays[prev]=s.pays[m];prev=m}delete s.pays[prev]}
@@ -338,16 +340,25 @@ async function edit(student){
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?table(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
     +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
+    // start date / duration -> end date automatically; for a NEW student the rotations are laid out automatically too (editable afterwards)
+    [['f_start',1],['f_dur',1],['f_sys',0],['f_year',0],['first',0]].forEach(([id,syncEnd])=>{const el=$(id);if(el)el.onchange=()=>{
+      if($('first'))firstRot=$('first').value;if(id==='f_sys'||id==='f_year')firstRot='';
+      read();if(syncEnd&&s.start)s.end=endOf(s.start,s.months);
+      if(!student&&s.start)generate(s,firstRot);draw()}});
     if(student){$('dutym').onchange=e=>{if(!e.target.value)return;dmon=e.target.value;loadDuty(dmon)};loadDuty(dmon)}
   };
   draw();
 }
+// training length in months: saved value, else derived from start/end, else 12
+const durOf=s=>s.months||(s.start&&s.end?Math.max(1,Math.min(24,Math.round((new Date(s.end)-new Date(s.start))/2629800000))):12);
+const addMon=(start,k)=>{const[y,m,d]=start.split('-').map(Number),last=new Date(y,m+k,0).getDate();return new Date(y,m-1+k,Math.min(d,last))};
+const isoD=x=>x.getFullYear()+'-'+pad(x.getMonth()+1)+'-'+pad(x.getDate());
+// end date = start + duration - 1 day
+const endOf=(start,n)=>{const e=addMon(start,n);e.setDate(e.getDate()-1);return isoD(e)};
 function generate(s,first){
-  const list=s.system==='old'?OLD:s.year===2?Y2:Y1,[y,m,d]=s.start.split('-').map(Number);
-  const at=k=>{const last=new Date(y,m+k,0).getDate();return new Date(y,m-1+k,Math.min(d,last))};
-  const iso=x=>x.getFullYear()+'-'+pad(x.getMonth()+1)+'-'+pad(x.getDate());
+  const dur=s.months||12,list=s.system==='old'?OLD:s.year===2?Y2:Y1;
   let i=Math.max(0,list.indexOf(first)),used=0;s.rotations=[];
-  while(used<12){const name=list[i++%list.length],len=Math.min(12-used,s.system==='old'?2:s.year===2?(name==='الخاصات'?4:2):3);const e=at(used+len);e.setDate(e.getDate()-1);s.rotations.push({name,start:iso(at(used)),end:iso(e)});used+=len}
+  while(used<dur){const name=list[i++%list.length],len=Math.min(dur-used,s.system==='old'?2:s.year===2?(name==='الخاصات'?4:2):3);const e=addMon(s.start,used+len);e.setDate(e.getDate()-1);s.rotations.push({name,start:isoD(addMon(s.start,used)),end:isoD(e)});used+=len}
   s.end=s.rotations[s.rotations.length-1].end;
 }
 function requests(){
