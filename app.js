@@ -187,51 +187,28 @@ async function studentStart(sid){
 }
 
 
-/* ---------- fixed default duties chosen by the admin ---------- */
-// template doc meta/dutyTemplate = {month, sat:{duties}, tue:{duties}}; each student keeps his morning group (from his last 3 months, else 'sat')
-async function applyTemplate(month,overwrite){
-  const t=await one('meta','dutyTemplate');if(!t||t.month!==month)return -1;
-  const sts=S.filter(s=>stOf(s)==='active'&&inTraining(s,month));
-  const cur=new Map((await all(db.collection('duties').where('month','==',month))).map(d=>[d.sid,d]));
-  // never touches a doc the student already saved himself (his save removes the auto flag)
-  const todo=sts.filter(s=>!cur.has(s.id)||(overwrite&&cur.get(s.id).auto));
-  if(!todo.length)return 0;
-  const past=await all(db.collection('duties').where('month','in',[addMonth(month,-1),addMonth(month,-2),addMonth(month,-3)])),last=new Map();
-  past.sort((a,b)=>a.month.localeCompare(b.month)).forEach(d=>last.set(d.sid,d.group));
-  let n=0;
-  for(let i=0;i<todo.length;i+=400){const bt=db.batch();
-    todo.slice(i,i+400).forEach(s=>{const g=s.group||cur.get(s.id)?.group||last.get(s.id)||'sat',d=t[g]?.duties;if(!d)return;
-      bt.set(db.collection('duties').doc(s.id+'_'+month),{sid:s.id,month,group:g,duties:d,auto:true});n++});
-    await bt.commit()}
-  return n;
-}
-const tplBlock=(g,title,t,month)=>`<h3>${title}</h3>`+[0,1,2,3].map(i=>`<div class="row"><input type="date" id="td_${g}${i}" value="${esc(t?.duties?.[i]?.date||'')}" min="${month}-01" max="${month}-31"><select id="tt_${g}${i}">${opts([['mid','ميد 1م–7م'],['overnight','مبيت 7م–8ص']],t?.duties?.[i]?.type||(i<2?'mid':'overnight'))}</select></div>`).join('');
+/* ---------- admin: ONE default schedule (group + 4 duties) for ALL active students ---------- */
+// docs are written with auto:true; a student's own save later replaces his doc and removes the flag, so re-publishing never overwrites a student's edit
 async function loadTpl(){
-  const box=$('tplbox');if(!box)return;const month=nextMonth(),[t,past]=await Promise.all([one('meta','dutyTemplate'),all(db.collection('duties').where('month','in',[addMonth(month,-1),addMonth(month,-2),addMonth(month,-3)]))]);
-  if(!$('tplbox'))return;const cur=t&&t.month===month?t:null,hist=new Map();past.sort((a,b)=>a.month.localeCompare(b.month)).forEach(d=>hist.set(d.sid,d.group));
-  const sts=S.filter(s=>stOf(s)==='active'&&inTraining(s,month)).sort((a,b)=>a.name.localeCompare(b.name,'ar')),GO=[['sat','سبت/أحد/اثنين'],['tue','ثلاثاء/أربعاء/خميس']];
-  const gtable='<h3>مجموعة كل طالب ('+sts.length+')</h3><label>تحديد الكل<select id="gall">'+opts([['','—'],...GO],'')+'</select></label>'+table(['الطالب','المجموعة'],sts.map(s=>[esc(s.name),'<select class="sgrp" data-sid="'+esc(s.id)+'">'+opts(GO,s.group||hist.get(s.id)||'sat')+'</select>']));
-  box.innerHTML=`<p>حدد مجموعة كل طالب، واختار تواريخ النبطشيات لكل مجموعة لشهر ${month}، وبعدين دوس نشر. هتتحط لكل الطلبة النشطين، والطالب يعدلها من 25 لـ28. سيب مجموعة فاضية لو مش محتاجها. ${cur?'<b>(محفوظ)</b>':'<b class="warn">(لسه ما اتحفظش)</b>'}</p>`
-   +gtable+tplBlock('sat','مجموعة السبت والأحد والاثنين',cur?.sat,month)+tplBlock('tue','مجموعة الثلاثاء والأربعاء والخميس',cur?.tue,month)
+  const box=$('tplbox');if(!box)return;const month=nextMonth(),t=await one('meta','dutyTemplate');if(!$('tplbox'))return;
+  const c=t&&t.month===month?t:{group:'sat',duties:[]},sts=S.filter(s=>stOf(s)==='active'&&inTraining(s,month));
+  box.innerHTML=`<p>اختار المجموعة و4 نبطشيات لشهر ${month}، وتتعمل لكل الطلبة النشطين (${sts.length} طالب). الطالب يعدلها من يوم 25 لـ28، ومن ما يعدلش تفضل زي ما اختارت. ${t&&t.month===month?'<b>(محفوظ)</b>':'<b class="warn">(لسه ما اتنشرش)</b>'}</p>`
+   +`<label>المجموعة<select id="tg">${opts([['sat','السبت والأحد والاثنين'],['tue','الثلاثاء والأربعاء والخميس']],c.group)}</select></label>`
+   +[0,1,2,3].map(i=>`<div class="row"><input type="date" id="td${i}" value="${esc(c.duties[i]?.date||'')}" min="${month}-01" max="${month}-31"><select id="tt${i}">${opts([['mid','ميد 1م–7م'],['overnight','مبيت 7م–8ص']],c.duties[i]?.type||(i<2?'mid':'overnight'))}</select></div>`).join('')
    +btn('نشر لكل الطلبة النشطين',async()=>{
      if(!await syncTime(auth.currentUser.uid))return alert('تعذر قراءة وقت السيرفر.');
      if(nextMonth()!==month)return alert('الشهر اتغير. حدث الصفحة.');
-     const out={month};
-     for(const g of ['sat','tue']){
-       const d=[0,1,2,3].map(i=>({date:$(`td_${g}${i}`).value,type:$(`tt_${g}${i}`).value}));
-       if(d.every(x=>!x.date))continue;
-       if(d.some(x=>!x.date))return alert('أدخل التواريخ الأربعة للمجموعة أو سيبها فاضية بالكامل.');
-       if(d.some(x=>x.date.slice(0,7)!==month))return alert('كل التواريخ لازم تكون داخل شهر '+month+'.');
-       if(new Set(d.map(x=>x.date)).size!==4)return alert('لا يمكن تكرار التاريخ.');
-       const e=checkDuties(g,d,month);if(e&&!confirm((g==='sat'?'مجموعة السبت: ':'مجموعة الثلاثاء: ')+e+'\nده مخالف للقواعد. تحفظيها برضه؟'))return;
-       out[g]={duties:d.sort((a,b)=>a.date.localeCompare(b.date))}}
-     if(!out.sat&&!out.tue)return alert('اختار نبطشيات مجموعة واحدة على الأقل.');
-     const ch=[...document.querySelectorAll('.sgrp')].filter(x=>S.find(z=>z.id===x.dataset.sid)?.group!==x.value);
-     for(let i=0;i<ch.length;i+=400){const bt=db.batch();ch.slice(i,i+400).forEach(x=>bt.update(db.collection('students').doc(x.dataset.sid),{group:x.value}));await bt.commit();ch.slice(i,i+400).forEach(x=>{S.find(z=>z.id===x.dataset.sid).group=x.value})}
-     await db.collection('meta').doc('dutyTemplate').set(out);
-     const n=await applyTemplate(month,true);
-     alert('تم النشر ✓ على '+n+' طالب من '+sts.length+'. الباقي إما عدّل نبطشياته بنفسه، أو مجموعته ملهاش نبطشيات فوق.');loadTpl()},'p');
-  $('gall').onchange=e=>{if(e.target.value)document.querySelectorAll('.sgrp').forEach(x=>x.value=e.target.value)};
+     const group=$('tg').value,duties=[0,1,2,3].map(i=>({date:$('td'+i).value,type:$('tt'+i).value}));
+     if(duties.some(x=>!x.date))return alert('أدخل تواريخ النبطشيات الأربعة.');
+     if(duties.some(x=>x.date.slice(0,7)!==month))return alert('كل التواريخ لازم تكون داخل شهر '+month+'.');
+     if(new Set(duties.map(x=>x.date)).size!==4)return alert('لا يمكن تكرار التاريخ.');
+     const e=checkDuties(group,duties,month);if(e&&!confirm(e+'\nده مخالف للقواعد. تنشرها برضه؟'))return;
+     duties.sort((a,b)=>a.date.localeCompare(b.date));
+     const cur=new Map((await all(db.collection('duties').where('month','==',month))).map(d=>[d.sid,d]));
+     const todo=sts.filter(s=>!cur.has(s.id)||cur.get(s.id).auto);
+     await db.collection('meta').doc('dutyTemplate').set({month,group,duties});
+     for(let i=0;i<todo.length;i+=400){const bt=db.batch();todo.slice(i,i+400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+month),{sid:s.id,month,group,duties,auto:true}));await bt.commit()}
+     alert('تم النشر ✓ لـ '+todo.length+' طالب من '+sts.length+(todo.length<sts.length?' (الباقي عدّل نبطشياته بنفسه).':'.'));loadTpl()},'p');
 }
 
 /* ---------- admin ---------- */
@@ -249,8 +226,8 @@ async function adminStart(){
   [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
   home();
-  // defaults for next month (server time); only creates what is missing, so it is safe on every login
-  if(synced)try{const nm=nextMonth(),n=await applyTemplate(nm,false);if(n>0)alert('اتطبقت النبطشيات الثابتة لشهر '+nm+' على '+n+' طالب جديد.')}catch(x){console.error('default duties',x)}
+  // students added after publishing get the saved default (only missing ones, server time)
+  if(synced)try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
 const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['list','القوايم',lists],['acc','الحسابات',accounts]];
