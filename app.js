@@ -192,14 +192,16 @@ async function studentStart(sid){
 async function loadTpl(){
   const box=$('tplbox');if(!box)return;const month=nextMonth(),t=await one('meta','dutyTemplate');if(!$('tplbox'))return;
   const c=t&&t.month===month?t:{group:'sat',duties:[]},sts=S.filter(s=>stOf(s)==='active'&&inTraining(s,month));
-  box.innerHTML=`<p>اختار المجموعة و4 نبطشيات لشهر ${month}، وتتعمل لكل الطلبة النشطين (${sts.length} طالب). الطالب يعدلها من يوم 25 لـ28، ومن ما يعدلش تفضل زي ما اختارت. ${t&&t.month===month?'<b>(محفوظ)</b>':'<b class="warn">(لسه ما اتنشرش)</b>'}</p>`
-   +`<label>المجموعة<select id="tg">${opts([['sat','السبت والأحد والاثنين'],['tue','الثلاثاء والأربعاء والخميس']],c.group)}</select></label>`
-   +[0,1,2,3].map(i=>`<div class="row"><input type="date" id="td${i}" value="${esc(c.duties[i]?.date||'')}" min="${month}-01" max="${month}-31"><select id="tt${i}">${opts([['mid','ميد 1م–7م'],['overnight','مبيت 7م–8ص']],c.duties[i]?.type||(i<2?'mid':'overnight'))}</select></div>`).join('')
+  const mids=c.duties.filter(x=>x.type==='mid'),ovs=c.duties.filter(x=>x.type==='overnight'),inp=(id,v)=>`<input type="date" id="${id}" value="${esc(v||'')}" min="${month}-01" max="${month}-31">`;
+  box.innerHTML=`<p>شهر ${month}: اختار أيام الصباحي، ونبطشيتين ميد ونبطشيتين مبيت، وبعدين دوس نشر. بتتعمل لكل الطلبة النشطين (${sts.length} طالب)، والطالب يعدلها من يوم 25 لـ28، ومن ما يعدلش تفضل زي ما اخترت. ${t&&t.month===month?'<b>(محفوظ)</b>':'<b class="warn">(لسه ما اتنشرش)</b>'}</p>`
+   +`<label>أيام الصباحي<select id="tg">${opts([['sat','السبت والأحد والاثنين'],['tue','الثلاثاء والأربعاء والخميس']],c.group)}</select></label>`
+   +`<h3>ميد (1م–7م)</h3><div class="row">${inp('tm0',mids[0]?.date)}${inp('tm1',mids[1]?.date)}</div>`
+   +`<h3>مبيت (7م–8ص)</h3><div class="row">${inp('to0',ovs[0]?.date)}${inp('to1',ovs[1]?.date)}</div>`
    +btn('نشر لكل الطلبة النشطين',async()=>{
      if(!await syncTime(auth.currentUser.uid))return alert('تعذر قراءة وقت السيرفر.');
      if(nextMonth()!==month)return alert('الشهر اتغير. حدث الصفحة.');
-     const group=$('tg').value,duties=[0,1,2,3].map(i=>({date:$('td'+i).value,type:$('tt'+i).value}));
-     if(duties.some(x=>!x.date))return alert('أدخل تواريخ النبطشيات الأربعة.');
+     const group=$('tg').value,duties=[['tm0','mid'],['tm1','mid'],['to0','overnight'],['to1','overnight']].map(([id,type])=>({date:$(id).value,type}));
+     if(duties.some(x=>!x.date))return alert('أدخل تاريخ النبطشيتين الميد والمبيت.');
      if(duties.some(x=>x.date.slice(0,7)!==month))return alert('كل التواريخ لازم تكون داخل شهر '+month+'.');
      if(new Set(duties.map(x=>x.date)).size!==4)return alert('لا يمكن تكرار التاريخ.');
      const e=checkDuties(group,duties,month);if(e&&!confirm(e+'\nده مخالف للقواعد. تنشرها برضه؟'))return;
@@ -255,8 +257,7 @@ const stOf=s=>s.status||(s.evacuated?'evacuated':'active');
 const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>active().filter(s=>s.end&&s.end<today());
 function home(){
-  page('home',()=>`<div class="row">${[['إيصالات مستنية',R.length,requests],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['أرقام إيصالات مكررة',dupList().length,()=>report('dups')]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
-  +card('النبطشيات الافتراضية الثابتة','<div id="tplbox"><p>جاري التحميل…</p></div>')
+  page('home',()=>card('النبطشيات الافتراضية','<div id="tplbox"><p>جاري التحميل…</p></div>')+`<div class="row">${[['إيصالات مستنية',R.length,requests],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['أرقام إيصالات مكررة',dupList().length,()=>report('dups')]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +card('انتهى تدريبهم',table(['الطالب','النهاية',''],ended().map(s=>[esc(s.name),dmy(s.end),btn('فتح ملفه',()=>edit(s))])))
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. روح لـ"الحسابات" واستورد بيانات البرنامج القديم.</p>')));
   loadTpl();
