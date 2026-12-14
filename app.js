@@ -20,14 +20,20 @@ const nextPayMonth=(pays,reqs=[])=>{const ks=[...Object.keys(pays||{}),...reqs.m
 const monthLabel=r=>(r.n||1)>1?r.month+' ← '+addMonth(r.month,r.n-1):r.month;
 const money=n=>Number(n||0).toLocaleString('en-US');
 const pad=n=>String(n).padStart(2,'0');
-const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+// ---- server clock: the device clock is never trusted; dates are Cairo time ----
+let skew=0,synced=false;
+const nowMs=()=>Date.now()+skew;
+const cairo=()=>{const p={};new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(nowMs())).forEach(x=>p[x.type]=x.value);return p};
+const today=()=>{const p=cairo();return p.year+'-'+p.month+'-'+p.day};
+async function syncTime(uid){try{const ref=db.collection('serverTime').doc(uid),t0=Date.now();await ref.set({t:firebase.firestore.FieldValue.serverTimestamp()});const d=await ref.get({source:'server'}),t1=Date.now();skew=d.data().t.toMillis()-(t0+t1)/2;synced=true}catch(x){console.error('time sync failed',x);synced=false}return synced}
 const thisMonth=()=>today().slice(0,7);
 const addMonth=(m,k)=>{const[y,x]=m.split('-').map(Number),d=new Date(y,x-1+k,1);return d.getFullYear()+'-'+pad(d.getMonth()+1)};
 const nextMonth=()=>addMonth(thisMonth(),1);
 const monthsSoFar=s=>monthsOf(s).filter(m=>m<=thisMonth());
 // every month from the student's start to end (or to this month if no end date)
 const monthsOf=s=>{if(!s.start)return[];const a=s.start.slice(0,7),b=s.end?s.end.slice(0,7):thisMonth(),r=[];for(let m=a;m<=b&&r.length<60;m=addMonth(m,1))r.push(m);return r};
-const windowOpen=()=>{const d=new Date().getDate();return d>=25&&d<=28};
+// student edit window: day 25 to 28 by SERVER time (Cairo); closed if the server time could not be read
+const windowOpen=()=>{if(!synced)return false;const d=+cairo().day;return d>=25&&d<=28};
 const dmy=v=>v?v.split('-').reverse().join('/'):'';
 const rand=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x%10).join('');
 const all=async q=>(await q.get()).docs.map(d=>({id:d.id,...d.data()}));
@@ -57,6 +63,7 @@ async function login(){
 auth.onAuthStateChanged(async user=>{
   if(!user)return loginView();
   try{
+    await syncTime(user.uid);
     if(user.uid===ADMIN)return await adminStart();
     const l=await one('logins',user.uid);
     if(!l){await auth.signOut();return loginView('الحساب غير مفعل. كلم الأدمن.')}
@@ -110,11 +117,11 @@ function dutyForm(sid,month,cur,editable,rots,admin){
   const c=cur||{group:'sat',duties:[]},dis=editable?'':'disabled';
   return`<label>مجموعة الصباحي<select id="grp" ${dis}>${opts([['sat','السبت والأحد والاثنين'],['tue','الثلاثاء والأربعاء والخميس']],c.group)}</select></label>
   ${[0,1,2,3].map(i=>`<div class="row"><input type="date" id="dd${i}" data-duty="${i}" ${dis} value="${esc(c.duties[i]?.date||'')}" min="${month}-01" max="${month}-31"><select id="dt${i}" ${dis}>${opts([['mid','ميد 1م–7م'],['overnight','مبيت 7م–8ص']],c.duties[i]?.type||(i<2?'mid':'overnight'))}</select><b id="rot${i}">الروتيشن: ${esc(c.duties[i]?.date?rotAt(dutyRots,c.duties[i].date):'—')}</b></div>`).join('')}
-  ${editable?btn('حفظ النبطشيات',async()=>{const group=$('grp').value,duties=[0,1,2,3].map(i=>({date:$('dd'+i).value,type:$('dt'+i).value}));const e=checkDuties(group,duties,month);
+  ${editable?btn('حفظ النبطشيات',async()=>{if(!admin){await syncTime(auth.currentUser.uid);if(!windowOpen())return alert('التعديل مقفول دلوقتي. متاح من يوم 25 لـ28 بتوقيت السيرفر.')}const group=$('grp').value,duties=[0,1,2,3].map(i=>({date:$('dd'+i).value,type:$('dt'+i).value}));const e=checkDuties(group,duties,month);
     if(e){if(!admin)return alert(e);
       const basic=duties.some(x=>!x.date)?'أدخل تواريخ النبطشيات الأربعة.':duties.some(x=>x.date.slice(0,7)!==month)?'كل التواريخ لازم تكون داخل الشهر.':new Set(duties.map(x=>x.date)).size!==4?'لا يمكن تكرار التاريخ.':'';
       if(basic)return alert(basic);if(!confirm(e+'\nده مخالف للقواعد. تحفظيها برضه؟'))return}
-    await db.collection('duties').doc(sid+'_'+month).set({sid,month,group,duties});alert('تم الحفظ ✓')},'p'):''}`;
+    try{await db.collection('duties').doc(sid+'_'+month).set({sid,month,group,duties})}catch(x){if(x.code==='permission-denied')return alert('السيرفر رفض الحفظ: التعديل مقفول دلوقتي (متاح من 25 لـ28).');throw x}alert('تم الحفظ ✓')},'p'):''}`;
 }
 
 
@@ -147,9 +154,10 @@ async function studentStart(sid){
     shell(s.name,[['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
     const m=$('m');
     if(tab==='duty'){
+      await syncTime(auth.currentUser.uid);
       const nm=nextMonth(),open=windowOpen();
       const[now,next]=await Promise.all([one('duties',sid+'_'+thisMonth()),one('duties',sid+'_'+nm)]);
-      m.innerHTML=card('نبطشيات '+thisMonth(),table(['التاريخ','النوع','الروتيشن'],(now?.duties||[]).map(d=>[dmy(d.date),d.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,d.date))])))+card('الشهر الجديد '+nm,`<p>${open?'التعديل مفتوح لحد يوم 28.':'التعديل بيفتح من يوم 25 لـ28.'}</p>`+dutyForm(sid,nm,next,open,s.rotations))
+      m.innerHTML=card('نبطشيات '+thisMonth(),table(['التاريخ','النوع','الروتيشن'],(now?.duties||[]).map(d=>[dmy(d.date),d.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,d.date))])))+card('الشهر الجديد '+nm,`<p>${!synced?'<b class="warn">تعذر قراءة وقت السيرفر، التعديل متوقف. تأكد من الاتصال وحدث الصفحة.</b>':open?'التعديل مفتوح لحد آخر يوم 28.':'التعديل بيفتح من بداية يوم 25 لحد آخر يوم 28.'}</p>`+dutyForm(sid,nm,next,open,s.rotations))
         +card('النبطشيات السابقة',(past=>past.length?`<p>اختاري الشهر واضغطي "عرض".</p><div class="row"><select id="pastm">${opts(past,'')}</select>${btn('عرض',async()=>{const mo=$('pastm').value,d=await one('duties',sid+'_'+mo);$('pastbox').innerHTML=d?.duties?.length?table(['التاريخ','النوع','الروتيشن'],d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,x.date))])):'<p>لا توجد نبطشيات مسجلة لهذا الشهر.</p>'})}</div><div id="pastbox"></div>`:'<p>لا توجد شهور سابقة.</p>')(monthsOf(s).filter(x=>x<thisMonth()).reverse().slice(0,24)));
     }
     if(tab==='pay'){
@@ -178,6 +186,42 @@ async function studentStart(sid){
   await go('duty');
 }
 
+
+/* ---------- default duties (auto schedule for the new month) ---------- */
+const AMG={sat:{am:[6,0,1],last:1,prev:5},tue:{am:[2,3,4],last:4,prev:1}};
+const dowOf=s=>new Date(s+'T12:00:00').getDay();
+// builds 4 duties (2 mid + 2 overnight) that pass checkDuties; copies the weekday/type pattern of the previous month when there is one
+function genDuties(group,month,prev){
+  const g=AMG[group]||AMG.sat,[y,x]=month.split('-').map(Number),nd=new Date(y,x,0).getDate(),D=[],W=[];
+  for(let d=1;d<=nd;d++){const s=month+'-'+pad(d);D.push(s);W.push(dowOf(s))}
+  const am=W.map(w=>g.am.includes(w)),pre=[0];am.forEach(a=>pre.push(pre[pre.length-1]+(a?1:0)));
+  const midOk=i=>!am[i],ovOk=i=>(!am[i]||W[i]===g.last)&&W[i]!==g.prev;
+  const ref=(prev||[]).slice().sort((a,b)=>a.date.localeCompare(b.date));
+  const T=[['mid','mid','overnight','overnight'],['mid','overnight','mid','overnight'],['mid','overnight','overnight','mid'],['overnight','mid','mid','overnight'],['overnight','mid','overnight','mid'],['overnight','overnight','mid','mid']];
+  let best=null,bs=1e9;
+  const tryIt=ix=>{for(const t of T){if(!ix.every((i,k)=>t[k]==='mid'?midOk(i):ovOk(i)))continue;
+    let sc=0;ix.forEach((i,k)=>{const r=ref[k];if(r){const df=Math.abs(W[i]-dowOf(r.date));sc+=Math.min(df,7-df)*2+(r.type===t[k]?0:1)}});
+    if(sc<bs){bs=sc;best=ix.map((i,k)=>({date:D[i],type:t[k]}))}}};
+  const rec=ix=>{if(ix.length===4)return tryIt(ix);const from=ix.length?ix[ix.length-1]+1:0;
+    for(let j=from;j<nd;j++){if(ix.length){const b=pre[j]-pre[ix[ix.length-1]+1];if(b>3)break;if(b<3)continue}rec([...ix,j])}};
+  rec([]);
+  return best&&!checkDuties(group,best,month)?best:null;
+}
+// creates default duties for every ACTIVE student in training that has no duties doc yet for `month`; never overwrites
+async function ensureDefaultDuties(month){
+  const sts=S.filter(s=>stOf(s)==='active'&&inTraining(s,month));
+  const have=new Set((await all(db.collection('duties').where('month','==',month))).map(d=>d.sid));
+  const todo=sts.filter(s=>!have.has(s.id));if(!todo.length)return 0;
+  const past=await all(db.collection('duties').where('month','in',[addMonth(month,-1),addMonth(month,-2),addMonth(month,-3)]));
+  const last=new Map();past.sort((a,b)=>a.month.localeCompare(b.month)).forEach(d=>last.set(d.sid,d));
+  let n=0;
+  for(let i=0;i<todo.length;i+=400){const b=db.batch();
+    todo.slice(i,i+400).forEach(s=>{const p=last.get(s.id),grp=p?.group||'sat',duties=genDuties(grp,month,p?.duties);if(!duties)return;
+      b.set(db.collection('duties').doc(s.id+'_'+month),{sid:s.id,month,group:grp,duties,auto:true});n++});
+    await b.commit()}
+  return n;
+}
+
 /* ---------- admin ---------- */
 let S=[],L={unis:[],rots:[]},R=[];
 // rotation names exactly as the admin listed them
@@ -193,6 +237,8 @@ async function adminStart(){
   [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
   home();
+  // defaults for next month (server time); only creates what is missing, so it is safe on every login
+  if(synced)try{const nm=nextMonth(),n=await ensureDefaultDuties(nm);if(n)alert('تم إنشاء نبطشيات افتراضية لشهر '+nm+' لـ '+n+' طالب. الطلبة يقدروا يعدلوها من يوم 25 لـ28.')}catch(x){console.error('default duties',x)}
   const dl=dupList();if(dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
 const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['list','القوايم',lists],['acc','الحسابات',accounts]];
@@ -221,6 +267,7 @@ const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>active().filter(s=>s.end&&s.end<today());
 function home(){
   page('home',()=>`<div class="row">${[['إيصالات مستنية',R.length,requests],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['أرقام إيصالات مكررة',dupList().length,()=>report('dups')]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  +card('النبطشيات الافتراضية',`<p>إنشاء نبطشيات شهر ${nextMonth()} لأي طالب نشط ليس له نبطشيات (الموجود لا يتغير).</p>`+btn('إنشاء الآن',async()=>{if(!await syncTime(auth.currentUser.uid))return alert('تعذر قراءة وقت السيرفر.');const n=await ensureDefaultDuties(nextMonth());alert(n?'تم إنشاء '+n+' نبطشيات ✓':'كل الطلبة النشطين عندهم نبطشيات بالفعل.')},'p'))
   +card('انتهى تدريبهم',table(['الطالب','النهاية',''],ended().map(s=>[esc(s.name),dmy(s.end),btn('فتح ملفه',()=>edit(s))])))
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. روح لـ"الحسابات" واستورد بيانات البرنامج القديم.</p>')));
 }
