@@ -96,10 +96,9 @@ function checkDuties(group,d,month){
     if(x.type==='mid'&&am.includes(w))return'الميد لا يكون في يوم صباحي: '+dmy(x.date);
     if(x.type==='overnight'&&am.includes(w)&&w!==last)return'المبيت لا يكون في يوم صباحي إلا آخر يوم في المجموعة: '+dmy(x.date);
     if(x.type==='overnight'&&w===prev)return'المبيت لا يكون في اليوم السابق للصباحي: '+dmy(x.date);}
-  const s=d.map(x=>x.date).sort();
-  for(let i=1;i<4;i++){let n=0;const c=new Date(s[i-1]+'T12:00:00'),end=new Date(s[i]+'T12:00:00');c.setDate(c.getDate()+1);
-    while(c<end){if(am.includes(c.getDay()))n++;c.setDate(c.getDate()+1)}
-    if(n!==3)return'لازم 3 أيام صباحي بالضبط بين كل نبطشية والتالية.';}
+  // one duty per week only (week = Saturday to Friday)
+  const wk=s=>{const[y,m,dd]=s.split('-').map(Number);return Math.floor((Date.UTC(y,m-1,dd)/864e5-2)/7)},seen=new Set();
+  for(const x of d){const k=wk(x.date);if(seen.has(k))return'لازم نبطشية واحدة بس في الأسبوع (من السبت للجمعة): '+dmy(x.date);seen.add(k)}
   return'';
 }
 const rotAt=(rots,date)=>(rots||[]).find(r=>r.start&&r.end&&r.start<=date&&date<=r.end)?.name||'—';
