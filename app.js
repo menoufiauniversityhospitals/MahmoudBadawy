@@ -231,7 +231,7 @@ async function adminStart(){
   if(synced)try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
-const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['list','القوايم',lists],['acc','الحسابات',accounts]];
+const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['acc','الحسابات',accounts]];
 const page=(tab,html)=>{shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
@@ -304,6 +304,9 @@ async function edit(student){
     read();s.suspended=v;const i=S.findIndex(x=>x.id===s.id);if(i>=0)S[i].suspended=v;
     alert(v?'تم إيقاف الحساب ✓':'تم تشغيل الحساب ✓');draw()};
   let dmon=month,firstRot='';
+  // add a university / rotation name on the spot (saved to the shared lists)
+  const addUni=async()=>{const v=(prompt('اسم الجامعة الجديدة:')||'').trim();if(!v)return;read();if(!L.unis.includes(v))L.unis=[...L.unis,v];await saveLists();s.uni=v;draw()};
+  const addRot=i=>async()=>{const v=(prompt('اسم الروتيشن الجديد:')||'').trim();if(!v)return;read();if(!L.rots.includes(v))L.rots=[...L.rots,v];await saveLists();s.rotations[i].name=v;draw()};
   const dutyMonths=()=>[...new Set([...monthsOf(s),addMonth(thisMonth(),-1),thisMonth(),month])].filter(x=>x<=month).sort().reverse();
   const loadDuty=async m=>{if(!$('dutybox'))return;$('dutybox').innerHTML='<p>جاري التحميل…</p>';const d=await one('duties',s.id+'_'+m);if(dmon!==m||!$('dutybox'))return;adminDutyForm(s.id,m,d,s.rotations)};
   // change the number of months a receipt covers (months of one receipt = consecutive months with the same receipt number)
@@ -317,13 +320,13 @@ async function edit(student){
     ms.forEach(m=>delete s.pays[m]);nm.forEach(m=>{s.pays[m]=n>1?{receipt:p0.receipt,date:p0.date,amount:per,part:n}:{receipt:p0.receipt,date:p0.date,amount:per}});draw()};
   const draw=()=>{
     page('st',()=>card(esc(s.name||'طالب جديد')+(s.suspended?' <span class="warn">(الحساب موقوف)</span>':''),`<div class="row">${F.map(([k,l,t])=>`<label>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(k==='extra'?(s.extraPhones||[]).join(' - '):s[k]||'')}"></label>`).join('')}
-      <label>الجامعة<select id="f_uni">${opts(['',...new Set([...L.unis,s.uni].filter(Boolean))],s.uni)}</select></label>
+      <label>الجامعة<select id="f_uni">${opts(['',...new Set([...L.unis,s.uni].filter(Boolean))],s.uni)}</select></label>${btn('＋',addUni)}
       <label>النظام<select id="f_sys">${opts([['old','قديم'],['new','جديد']],s.system)}</select></label>
       <label>مدة التدريب<select id="f_dur">${opts(Array.from({length:24},(_,i)=>[String(i+1),(i+1)+' شهر']),String(s.months||12))}</select></label>
       <label>السنة (للجديد)<select id="f_year">${opts([['1','1'],['2','2']],String(s.year))}</select></label>
       <label>الحالة<select id="f_status">${opts(STATUS,stOf(s))}</select></label></div>
       <label>ملحوظات (إنت بس اللي تشوفها)<textarea id="f_note">${esc(note?.text||'')}</textarea></label>`)
-    +card('الروتيشنات',s.rotations.map((r,i)=>`<div class="row"><select id="rn${i}">${opts([...new Set([...L.rots,r.name])],r.name)}</select><input type="date" id="rs${i}" value="${r.start}"><input type="date" id="re${i}" value="${r.end}">${btn('✕',()=>{read();s.rotations.splice(i,1);draw()},'d')}</div>`).join('')
+    +card('الروتيشنات',s.rotations.map((r,i)=>`<div class="row"><select id="rn${i}">${opts([...new Set([...L.rots,r.name])],r.name)}</select>${btn('＋',addRot(i))}<input type="date" id="rs${i}" value="${r.start}"><input type="date" id="re${i}" value="${r.end}">${btn('✕',()=>{read();s.rotations.splice(i,1);draw()},'d')}</div>`).join('')
       +`<div class="row">${btn('＋ دورة',()=>{read();s.rotations.push({name:L.rots[0],start:'',end:''});draw()})}<label>أول روتيشن<select id="first">${opts(s.system==='old'?OLD:s.year===2?Y2:Y1,firstRot)}</select></label>${btn('توزيع تلقائي من تاريخ البداية',()=>{firstRot=$('first').value;read();if(!s.start)return alert('حدد بداية التدريب.');if(s.rotations.length&&!confirm('الروتيشنات الحالية هتتبدل بتوزيع جديد. تكمل؟'))return;generate(s,firstRot);draw()})}</div>`)
     +card('المدفوعات',table(['الشهر','الوصل','التاريخ','المبلغ',''],Object.entries(s.pays).sort().map(([k,p])=>[k,esc(p.receipt),dmy(p.date),money(p.amount),btn('تعديل المدة',editSpan(k))+' '+btn('حذف',()=>{if(!confirm('حذف إيصال '+k+'؟'))return;read();
         const later=[];for(let m=addMonth(k,1);s.pays[m];m=addMonth(m,1))later.push(m);delete s.pays[k];
@@ -532,14 +535,6 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
   page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
-function lists(){
-  const block=(key,title,used,rename)=>{
-    const names=[...new Set([...L[key],...used()])].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ar'));
-    return card(title,`<div class="row"><input id="new_${key}" placeholder="اسم جديد">${btn('إضافة',async()=>{const v=$('new_'+key).value.trim();if(!v)return;L[key]=[...new Set([...names,v])];await saveLists();lists()},'p')}</div>
-    <div class="row"><label>دمج الاسم<select id="from_${key}">${opts(names,'')}</select></label><label>في الاسم<select id="to_${key}">${opts(names,'')}</select></label>${btn('دمج',async()=>{const a=$('from_'+key).value,b=$('to_'+key).value;if(a===b||!confirm('تغيير "'+a+'" إلى "'+b+'" عند كل الطلبة؟'))return;for(const s of S)if(rename(s,a,b))await saveStudent(s);L[key]=names.filter(x=>x!==a);await saveLists();lists()})}</div>`+table(['الاسم'],names.map(n=>[esc(n)])))};
-  page('list',()=>card('توحيد أسماء الجامعات والروتيشنات',btn('توحيد الأسماء المتفق عليها',unifyUnis,'p'))+block('unis','الجامعات',()=>S.map(s=>s.uni),(s,a,b)=>s.uni===a&&(s.uni=b,true))
-    +block('rots','الروتيشنات',()=>S.flatMap(s=>(s.rotations||[]).map(r=>r.name)),(s,a,b)=>{let c=false;(s.rotations||[]).forEach(r=>{if(r.name===a){r.name=b;c=true}});return c}));
-}
 /* ---------- accounts and import ---------- */
 async function removeLogin(s){
   for(const l of await all(db.collection('logins').where('sid','==',s.id)))await db.collection('logins').doc(l.id).delete();
@@ -561,16 +556,6 @@ const iso=v=>{const m=String(v||'').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})
 const UNIS=['الجامعة الحديثه للتكنولوجيا والمعلومات','اوكرانيا','جامعة 6 اكتوبر','روسيا','قيرغستان','السودان','جامعة الدلتا للعلوم والتكنولوجيا','جامعة الملك سلمان الدولية الاهلية','جامعة حورس','جامعة مصر للعلوم والتكنولوجيا'];
 const UKEY=['الحديث','وكرانيا','6 اكتوبر','روسيا','قيرغ','السودان','الدلتا','سلمان','حورس','مصر للعلوم'];
 const fixUni=u=>{const t=String(u||'').replace(/\s+/g,' ').trim(),i=UKEY.findIndex(k=>t.includes(k));return i<0?t:UNIS[i]};
-async function unifyUnis(){
-  if(!confirm('توحيد أسماء الجامعات والروتيشنات عند كل الطلبة؟'))return;let n=0,todo=[];
-  for(const s of S){let changed=false;const u=fixUni(s.uni);if(u!==s.uni){s.uni=u;changed=true}
-    for(const r of s.rotations||[]){const x=fixRot(r.name);if(x!==r.name){r.name=x;changed=true}}
-    if(changed){todo.push(db.collection('students').doc(s.id).update({uni:s.uni||'',rotations:s.rotations||[]}));n++}}
-  await Promise.all(todo);
-  L.rots=[...new Set([...ROTS,...L.rots.map(fixRot),...S.flatMap(s=>(s.rotations||[]).map(r=>r.name))])].filter(Boolean);
-  L.unis=[...new Set([...UNIS,...L.unis,...S.map(x=>x.uni)].map(fixUni))].filter(Boolean);await saveLists();
-  alert('تم تعديل '+n+' طالب ✓');lists();
-}
 function convert(o){
   const pays={},rotations=[],extra=[];let fee=0;
   (o.rotations||[]).forEach(r=>{let prev=null;
