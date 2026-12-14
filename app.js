@@ -200,17 +200,20 @@ async function applyTemplate(month,overwrite){
   past.sort((a,b)=>a.month.localeCompare(b.month)).forEach(d=>last.set(d.sid,d.group));
   let n=0;
   for(let i=0;i<todo.length;i+=400){const bt=db.batch();
-    todo.slice(i,i+400).forEach(s=>{const g=cur.get(s.id)?.group||last.get(s.id)||'sat',d=t[g]?.duties;if(!d)return;
+    todo.slice(i,i+400).forEach(s=>{const g=s.group||cur.get(s.id)?.group||last.get(s.id)||'sat',d=t[g]?.duties;if(!d)return;
       bt.set(db.collection('duties').doc(s.id+'_'+month),{sid:s.id,month,group:g,duties:d,auto:true});n++});
     await bt.commit()}
   return n;
 }
 const tplBlock=(g,title,t,month)=>`<h3>${title}</h3>`+[0,1,2,3].map(i=>`<div class="row"><input type="date" id="td_${g}${i}" value="${esc(t?.duties?.[i]?.date||'')}" min="${month}-01" max="${month}-31"><select id="tt_${g}${i}">${opts([['mid','ميد 1م–7م'],['overnight','مبيت 7م–8ص']],t?.duties?.[i]?.type||(i<2?'mid':'overnight'))}</select></div>`).join('');
 async function loadTpl(){
-  const box=$('tplbox');if(!box)return;const month=nextMonth(),t=await one('meta','dutyTemplate'),cur=t&&t.month===month?t:null;if(!$('tplbox'))return;
-  box.innerHTML=`<p>اختار النبطشيات الثابتة لشهر ${month}. هتتحط لكل الطلبة النشطين قبل يوم 25، والطالب يعدلها من 25 لـ28. كل طالب بياخد نبطشيات مجموعته (سبت أو ثلاثاء)، ومن ملوش مجموعة سابقة بياخد مجموعة السبت. سيب مجموعة فاضية لو مش محتاجها. ${cur?'<b>(محفوظ)</b>':'<b class="warn">(لسه ما اتحفظش)</b>'}</p>`
-   +tplBlock('sat','مجموعة السبت والأحد والاثنين',cur?.sat,month)+tplBlock('tue','مجموعة الثلاثاء والأربعاء والخميس',cur?.tue,month)
-   +btn('حفظ وتطبيق على كل الطلبة',async()=>{
+  const box=$('tplbox');if(!box)return;const month=nextMonth(),[t,past]=await Promise.all([one('meta','dutyTemplate'),all(db.collection('duties').where('month','in',[addMonth(month,-1),addMonth(month,-2),addMonth(month,-3)]))]);
+  if(!$('tplbox'))return;const cur=t&&t.month===month?t:null,hist=new Map();past.sort((a,b)=>a.month.localeCompare(b.month)).forEach(d=>hist.set(d.sid,d.group));
+  const sts=S.filter(s=>stOf(s)==='active'&&inTraining(s,month)).sort((a,b)=>a.name.localeCompare(b.name,'ar')),GO=[['sat','سبت/أحد/اثنين'],['tue','ثلاثاء/أربعاء/خميس']];
+  const gtable='<h3>مجموعة كل طالب ('+sts.length+')</h3><label>تحديد الكل<select id="gall">'+opts([['','—'],...GO],'')+'</select></label>'+table(['الطالب','المجموعة'],sts.map(s=>[esc(s.name),'<select class="sgrp" data-sid="'+esc(s.id)+'">'+opts(GO,s.group||hist.get(s.id)||'sat')+'</select>']));
+  box.innerHTML=`<p>حدد مجموعة كل طالب، واختار تواريخ النبطشيات لكل مجموعة لشهر ${month}، وبعدين دوس نشر. هتتحط لكل الطلبة النشطين، والطالب يعدلها من 25 لـ28. سيب مجموعة فاضية لو مش محتاجها. ${cur?'<b>(محفوظ)</b>':'<b class="warn">(لسه ما اتحفظش)</b>'}</p>`
+   +gtable+tplBlock('sat','مجموعة السبت والأحد والاثنين',cur?.sat,month)+tplBlock('tue','مجموعة الثلاثاء والأربعاء والخميس',cur?.tue,month)
+   +btn('نشر لكل الطلبة النشطين',async()=>{
      if(!await syncTime(auth.currentUser.uid))return alert('تعذر قراءة وقت السيرفر.');
      if(nextMonth()!==month)return alert('الشهر اتغير. حدث الصفحة.');
      const out={month};
@@ -223,9 +226,12 @@ async function loadTpl(){
        const e=checkDuties(g,d,month);if(e&&!confirm((g==='sat'?'مجموعة السبت: ':'مجموعة الثلاثاء: ')+e+'\nده مخالف للقواعد. تحفظيها برضه؟'))return;
        out[g]={duties:d.sort((a,b)=>a.date.localeCompare(b.date))}}
      if(!out.sat&&!out.tue)return alert('اختار نبطشيات مجموعة واحدة على الأقل.');
+     const ch=[...document.querySelectorAll('.sgrp')].filter(x=>S.find(z=>z.id===x.dataset.sid)?.group!==x.value);
+     for(let i=0;i<ch.length;i+=400){const bt=db.batch();ch.slice(i,i+400).forEach(x=>bt.update(db.collection('students').doc(x.dataset.sid),{group:x.value}));await bt.commit();ch.slice(i,i+400).forEach(x=>{S.find(z=>z.id===x.dataset.sid).group=x.value})}
      await db.collection('meta').doc('dutyTemplate').set(out);
      const n=await applyTemplate(month,true);
-     alert('تم الحفظ ✓ واتطبقت على '+n+' طالب (اللي عدّلوا نبطشياتهم بنفسهم ما اتغيروش).');loadTpl()},'p');
+     alert('تم النشر ✓ على '+n+' طالب من '+sts.length+'. الباقي إما عدّل نبطشياته بنفسه، أو مجموعته ملهاش نبطشيات فوق.');loadTpl()},'p');
+  $('gall').onchange=e=>{if(e.target.value)document.querySelectorAll('.sgrp').forEach(x=>x.value=e.target.value)};
 }
 
 /* ---------- admin ---------- */
