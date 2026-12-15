@@ -431,6 +431,23 @@ async function fpStart(file){
   const idGuess=cols.find(i=>i!==dtGuess&&/بصم|رقم|\bid\b|كود|code/i.test(String(head[i]??'')))??cols.find(i=>i!==dtGuess&&/^\d{1,8}$/.test(digits(sample(i))));
   const ex=[];
   const exBox=()=>{$('fpex').innerHTML=ex.length?'<p>أيام مستبعدة: '+ex.map(d=>dmy(d)+' '+btn('✕',()=>{ex.splice(ex.indexOf(d),1);exBox()},'d')).join(' ')+'</p>':''};
+  const nmGuess=cols.find(i=>i!==dtGuess&&i!==idGuess&&/اسم|name/i.test(String(head[i]??'')));
+  // compare the file with the program: who is in the program but missing from the file, and who is in the file but unknown to the program
+  const match=()=>{
+    const idc=$('fc_id').value,nmc=$('fc_nm').value;
+    if(idc==='')return alert('اختاري عمود رقم البصمة.');
+    const inFile=new Map();
+    for(const r of rows){const id=fpKey(r[idc]);if(!id)continue;const nm=nmc===''?'':String(r[nmc]??'').trim();if(!inFile.has(id)||(nm&&!inFile.get(id)))inFile.set(id,nm)}
+    if(!inFile.size)return alert('مفيش أرقام بصمة في العمود ده. راجعي العمود.');
+    const byFp=new Map();S.forEach(s=>{const k=fpKey(s.fp);if(k)byFp.set(k,s)});
+    const act=S.filter(s=>stOf(s)==='active'),noFp=act.filter(s=>!fpKey(s.fp)),missing=act.filter(s=>fpKey(s.fp)&&!inFile.has(fpKey(s.fp)));
+    const unknown=[...inFile].filter(([k])=>!byFp.has(k)),other=[...inFile].filter(([k])=>byFp.has(k)&&stOf(byFp.get(k))!=='active');
+    const by=(a,b)=>a.name.localeCompare(b.name,'ar');
+    $('fpmatch').innerHTML=`<p>أرقام بصمة في الملف: ${inFile.size} · طلبة نشطين في البرنامج: ${act.length}</p>`
+      +`<h3>في البرنامج وغير موجودين في الملف (${missing.length})</h3>`+(missing.length?table(['الاسم','البصمة','الجامعة','الموبايل'],missing.sort(by).map(s=>[esc(s.name),esc(s.fp),esc(s.uni),esc(s.phone)])):'<p>كل الطلبة النشطين موجودين في الملف ✓</p>')
+      +`<h3>في الملف وغير موجودين في البرنامج (${unknown.length})</h3>`+(unknown.length?table(['رقم البصمة','الاسم في الملف'],unknown.map(([k,n])=>[esc(k),esc(n||'—')])):'<p>كل الأرقام في الملف ليها طالب في البرنامج ✓</p>')
+      +(other.length?`<h3>في الملف وفي البرنامج لكن حالتهم مش نشط (${other.length})</h3>`+table(['الاسم','البصمة','الحالة'],other.map(([k])=>byFp.get(k)).sort(by).map(s=>[esc(s.name),esc(s.fp),stName(s)])):'')
+      +(noFp.length?`<h3>طلبة نشطين من غير رقم بصمة (${noFp.length})</h3>`+table(['الاسم','الجامعة'],noFp.sort(by).map(s=>[esc(s.name),esc(s.uni)])):'')};
   const compute=async()=>{
     const idc=$('fc_id').value,dtc=$('fc_dt').value;
     if(idc===''||dtc==='')return alert('اختاري عمود رقم البصمة وعمود التاريخ.');
@@ -491,9 +508,9 @@ async function fpStart(file){
         +'<h3>التفاصيل (شيلي العلامة من أي يوم مش غياب)</h3>'+table(['✓','الطالب','التاريخ','النوع'],result.map((r,i)=>[`<input type="checkbox" class="fck" data-i="${i}" checked>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي'])):'<p>مفيش غياب في الفترة دي ✓</p>')
       +(sids.size?`<label><input type="checkbox" id="fc_sync" checked> حدّثي جدول الغياب الشهري بالنتيجة (بيستبدل أرقام الشهور دي للطلبة المحسوبين)</label>`+btn('حفظ الغياب',save,'p'):'')};
   box.innerHTML=`<p>الملف فيه ${rows.length} صف. اختاري الأعمدة (اخترتها تلقائي لو قدرت):</p>
-    <div class="row"><label>رقم البصمة<select id="fc_id">${opts(o,gs(idGuess))}</select></label><label>التاريخ (أو التاريخ والوقت)<select id="fc_dt">${opts(o,gs(dtGuess))}</select></label><label>وقت (لو منفصل)<select id="fc_t1">${opts(o,'')}</select></label><label>وقت تاني (مثلًا الانصراف)<select id="fc_t2">${opts(o,'')}</select></label></div>
+    <div class="row"><label>رقم البصمة<select id="fc_id">${opts(o,gs(idGuess))}</select></label><label>الاسم (لو موجود في الملف)<select id="fc_nm">${opts(o,gs(nmGuess))}</select></label><label>التاريخ (أو التاريخ والوقت)<select id="fc_dt">${opts(o,gs(dtGuess))}</select></label><label>وقت (لو منفصل)<select id="fc_t1">${opts(o,'')}</select></label><label>وقت تاني (مثلًا الانصراف)<select id="fc_t2">${opts(o,'')}</select></label></div>
     <div class="row"><label>من تاريخ (اختياري)<input type="date" id="fc_from"></label><label>إلى تاريخ (اختياري)<input type="date" id="fc_to"></label><label>استبعاد يوم (إجازة رسمية)<input type="date" id="fc_ex"></label>${btn('استبعاد',()=>{const v=$('fc_ex').value;if(v&&!ex.includes(v)){ex.push(v);exBox()}})}</div>
-    <div id="fpex"></div>${btn('احسب الغياب',compute,'p')}<div id="fpout"></div>`;
+    <div id="fpex"></div><div class="row">${btn('مطابقة الأسماء مع البرنامج',match)}${btn('احسب الغياب',compute,'p')}</div><div id="fpmatch"></div><div id="fpout"></div>`;
 }
 function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>print())}${btn('تصدير Excel',()=>{
   const q=v=>{v=v.trim();if(/^0\d+$/.test(v))return'="'+v+'"';if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
