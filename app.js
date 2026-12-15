@@ -227,7 +227,7 @@ async function studentStart(sid){
   if(!s.mail)return mailView(s,sid);
   // coordinator doctors per rotation (set by the admin)
   let CO={};try{CO=(await one('meta','coordinators'))?.map||{}}catch(x){console.error(x)}
-  const coT=n=>(CO[n]||[]).filter(Boolean).map(esc).join(' ، ');
+  const coT=n=>(CO[n]||[]).filter(Boolean).map(n=>esc(/^د\s*[\/.]/.test(n)?n:'د/ '+n)).join(' ، ');
   let warned=false;
   const go=async tab=>{
     shell(s.name,[['home','الرئيسية'],['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
