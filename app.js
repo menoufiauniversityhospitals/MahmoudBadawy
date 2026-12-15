@@ -565,10 +565,25 @@ async function fpStart(file){
     <div class="row"><label>من تاريخ (اختياري)<input type="date" id="fc_from"></label><label>إلى تاريخ (اختياري)<input type="date" id="fc_to"></label><label>استبعاد يوم (إجازة رسمية)<input type="date" id="fc_ex"></label>${btn('استبعاد',()=>{const v=$('fc_ex').value;if(v&&!ex.includes(v)){ex.push(v);exBox()}})}</div>
     <div id="fpex"></div><div class="row">${btn('مطابقة الأسماء مع البرنامج',match)}${btn('احسب الغياب',compute,'p')}</div><div id="fpmatch"></div><div id="fpout"></div>`;
 }
-function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>print())}${btn('تصدير Excel',()=>{
-  const q=v=>{v=v.trim();if(/^0\d+$/.test(v))return'="'+v+'"';if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
-  const rows=[...document.querySelectorAll('#m table tr')].filter(tr=>tr.style.display!=='none').map(tr=>[...tr.cells].filter(c=>!c.querySelector('button')).map(c=>q(c.textContent)).join(','));
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\r\n')],{type:'text/csv'}));a.download='export-'+today()+'.csv';a.click()})}</div>`}
+// export every table on the page to a real .xlsx file: one sheet per table, every field in its own column
+const xlNum=v=>/^(0|-?[1-9]\d{0,14})$/.test(v)||/^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(v)||/^-?(0|[1-9]\d{0,14})\.\d+$/.test(v)?+v.replace(/,/g,''):v;
+async function exportXlsx(){
+  const X=await loadXLSX(),wb=X.utils.book_new(),used=new Set();
+  const cell=c=>{const i=c.querySelector('input,select,textarea');return xlNum((i?i.value:c.textContent).replace(/\s+/g,' ').trim())};
+  [...document.querySelectorAll('#m table')].forEach(t=>{
+    const trs=[...t.rows].filter(tr=>tr.style.display!=='none'),skip=new Set();
+    trs.forEach(tr=>[...tr.cells].forEach((c,i)=>{if(c.querySelector('button'))skip.add(i)}));
+    const aoa=trs.map(tr=>[...tr.cells].filter((c,i)=>!skip.has(i)).map(cell));
+    if(!aoa.length||!aoa[0].length)return;
+    const ws=X.utils.aoa_to_sheet(aoa);
+    ws['!cols']=aoa[0].map((_,j)=>({wch:Math.min(40,Math.max(8,...aoa.map(r=>String(r[j]??'').length+2)))}));
+    const base=(t.closest('.c')?.querySelector('h2')?.textContent||'Sheet').replace(/[\[\]:*?\/\\]/g,' ').trim().slice(0,26)||'Sheet';
+    let nm=base;for(let k=2;used.has(nm.toLowerCase());k++)nm=base+' '+k;used.add(nm.toLowerCase());
+    X.utils.book_append_sheet(wb,ws,nm)});
+  if(!wb.SheetNames.length)return alert('مفيش جدول يتصدّر في الصفحة دي.');
+  wb.Workbook={Views:[{RTL:true}]};
+  X.writeFile(wb,'export-'+today()+'.xlsx')}
+function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>print())}${btn('تصدير Excel',exportXlsx)}</div>`}
 // absence limit per rotation: 2 days a month, so a 2-month rotation allows 4 days and a 3-month rotation 6. Count = morning + duty absences.
 const ABS_PER_MONTH=2;
 // monthly = the monthly absence docs {sid,month,am,duty}; daily = the dated absence docs {sid,date,kind}
