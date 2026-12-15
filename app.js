@@ -54,7 +54,7 @@ function loginView(msg=''){
   $('app').innerHTML=`<header><b>برنامج أطباء الامتياز</b></header><div style="max-width:360px;margin:30px auto;padding:10px"><div class="c">
   <label>رقم البصمة (الأدمن يكتب الإيميل)<input id="u" autocomplete="username"></label>
   <label>كلمة السر<input id="pw" type="password" autocomplete="current-password"></label>
-  ${btn('دخول',login,'p')}<div class="warn">${esc(msg)}</div></div></div>`;
+  ${btn('دخول',login,'p')} ${btn('تسجيل بيانات جديدة',()=>registerView())}<div class="warn">${esc(msg)}</div></div></div>`;
 }
 async function login(){
   let u=digits($('u').value),pw=$('pw').value;
@@ -81,6 +81,71 @@ function passwordView(user){
   <label>كلمة سر جديدة (6 على الأقل)<input id="n1" type="password"></label><label>اكتبها تاني<input id="n2" type="password"></label>
   ${btn('حفظ',async()=>{if($('n1').value.length<6||$('n1').value!==$('n2').value)return alert('راجع كلمة السر.');await user.updatePassword($('n1').value);await db.collection('logins').doc(user.uid).update({must:false});location.reload()},'p')}</div>`;
 }
+
+/* ---------- self registration (student fills his data, admin reviews and activates) ---------- */
+// second app's database: the student is signed in there only while sending the request
+let fs2;const app2fs=()=>{if(!fs2){fs2=firebase.app('second').firestore();try{fs2.settings({experimentalAutoDetectLongPolling:true,merge:true})}catch(x){}}return fs2};
+// rotations picked in order for a training shorter than 12 months; dates are laid out automatically
+function genNames(s,names){
+  const dur=s.months||12;let used=0;s.rotations=[];
+  for(const name of names){if(used>=dur)break;
+    const len=Math.min(dur-used,s.system==='old'?2:s.year===2?(name==='الخاصات'?4:2):3),e=addMon(s.start,used+len);e.setDate(e.getDate()-1);
+    s.rotations.push({name,start:isoD(addMon(s.start,used)),end:isoD(e)});used+=len}
+  s.end=s.rotations.length?s.rotations[s.rotations.length-1].end:endOf(s.start,dur)}
+function regRots(){
+  const start=$('rg_start').value,sys=$('rg_sys').value,names=[...document.querySelectorAll('.rg_r')].map(x=>x.value);
+  if(!start||!names.length)return null;
+  const s={system:sys,year:sys==='new'?+$('rg_year').value:1,months:+$('rg_dur').value,start,rotations:[]};
+  if(s.months>=12)generate(s,names[0]);else genNames(s,names);
+  return{rots:s.rotations,end:s.end}}
+function regPreview(){
+  const r=regRots();
+  $('rg_prev').innerHTML=r?'<p><b>الروتيشنات (بتتحسب تلقائي):</b></p>'+r.rots.map(x=>'<div>'+esc(x.name)+': '+dmy(x.start)+' ← '+dmy(x.end)+'</div>').join('')+'<p>نهاية التدريب: '+dmy(r.end)+'</p>':'<p>اختار تاريخ بداية التدريب عشان تظهر الروتيشنات.</p>'}
+function regDraw(){
+  const sys=$('rg_sys').value,year=+$('rg_year').value||1,dur=+$('rg_dur').value,list=sys==='old'?OLD:year===2?Y2:Y1;
+  $('rg_yw').style.display=sys==='new'?'':'none';
+  const base=sys==='old'||year===2?2:3,n=dur<12?Math.ceil(dur/base):1,prev=[...document.querySelectorAll('.rg_r')].map(x=>x.value);
+  $('rg_rots').innerHTML=Array.from({length:n},(_,i)=>`<label>${dur<12?'الروتيشن رقم '+(i+1):'أول روتيشن'}<select class="rg_r">${opts(list,list.includes(prev[i])?prev[i]:list[i%list.length])}</select></label>`).join('');
+  regPreview()}
+function registerView(msg=''){
+  acts={};document.body.className='';
+  $('app').innerHTML=`<header><b>تسجيل بيانات جديدة</b></header><div style="max-width:420px;margin:20px auto;padding:10px"><div class="c">
+  <label>الاسم<input id="rg_name"></label>
+  <label>الموبايل<input id="rg_phone" type="tel"></label>
+  <label>العنوان<textarea id="rg_adr" maxlength="300"></textarea></label>
+  <label>الجامعة<select id="rg_uni">${opts([['','اختار'],...UNIS,['other','جامعة أخرى']],'')}</select></label>
+  <label id="rg_ow" style="display:none">اسم الجامعة<input id="rg_uo"></label>
+  <label>النظام<select id="rg_sys">${opts([['old','قديم'],['new','جديد']],'old')}</select></label>
+  <label id="rg_yw" style="display:none">السنة<select id="rg_year">${opts([['1','الأولى'],['2','الثانية']],'1')}</select></label>
+  <label>مدة التدريب<select id="rg_dur">${opts(Array.from({length:12},(_,i)=>[String(i+1),(i+1)+' شهر']),'12')}</select></label>
+  <label>تاريخ بداية التدريب<input id="rg_start" type="date"></label>
+  <div id="rg_rots"></div><div id="rg_prev"></div>
+  <label>كلمة سر (6 على الأقل)<input id="rg_p1" type="password"></label><label>اكتبها تاني<input id="rg_p2" type="password"></label>
+  ${btn('إرسال البيانات',submitReg,'p')} ${btn('رجوع',()=>loginView())}<div class="warn" id="rg_msg">${esc(msg)}</div></div></div>`;
+  ['rg_sys','rg_year','rg_dur','rg_start'].forEach(id=>$(id).onchange=regDraw);
+  $('rg_rots').onchange=regPreview;
+  $('rg_uni').onchange=()=>{$('rg_ow').style.display=$('rg_uni').value==='other'?'':'none'};
+  regDraw()}
+async function submitReg(){
+  const g=id=>$(id).value,msg=t=>{$('rg_msg').textContent=t},name=g('rg_name').trim(),phone=digits(g('rg_phone')).replace(/[\s-]/g,''),adr=g('rg_adr').trim(),uni=g('rg_uni')==='other'?g('rg_uo').trim():g('rg_uni'),pw=g('rg_p1');
+  if(!name||!adr||!uni||!g('rg_start'))return msg('املا كل الخانات.');
+  if(!/^\+?\d{10,14}$/.test(phone))return msg('راجع رقم الموبايل.');
+  if(pw.length<6||pw!==g('rg_p2'))return msg('كلمة السر لازم تكون 6 على الأقل ومتطابقة.');
+  const r=regRots();if(!r)return msg('راجع تاريخ البداية والروتيشنات.');
+  const email='p'+phone.replace(/\D/g,'')+'@interns.app',sys=g('rg_sys');
+  const data={name,phone,address:adr,uni,system:sys,year:sys==='new'?+g('rg_year'):1,months:+g('rg_dur'),start:g('rg_start'),rotations:r.rots,email,at:firebase.firestore.FieldValue.serverTimestamp()};
+  try{
+    let cred;
+    try{cred=await auth2.createUserWithEmailAndPassword(email,pw)}
+    catch(x){if(x.code!=='auth/email-already-in-use')throw x;cred=await auth2.signInWithEmailAndPassword(email,pw)}
+    await app2fs().collection('applications').doc(cred.user.uid).set(data);
+    await auth2.signOut();
+  }catch(x){
+    try{await auth2.signOut()}catch(_){}
+    console.error(x);
+    return msg(['auth/wrong-password','auth/invalid-credential','auth/invalid-login-credentials'].includes(x.code)?'الموبايل ده متسجل قبل كده بكلمة سر تانية.':x.code==='permission-denied'?'الطلب ده متسجل قبل كده ومستني المراجعة، أو التسجيل لسه مش متفعل. كلم المسئول.':'حصل خطأ: '+(x.code||x.message))}
+  acts={};
+  $('app').innerHTML=`<header><b>تسجيل بيانات جديدة</b></header><div class="c" style="max-width:420px;margin:30px auto"><h2>تم إرسال بياناتك ✓</h2><p>المسئول هيراجع بياناتك ويسجل رقم البصمة ويفعل حسابك. بعد التفعيل ادخل برقم البصمة وكلمة السر اللي اخترتها.</p>${btn('رجوع لصفحة الدخول',()=>loginView(),'p')}</div>`}
 
 /* ---------- shared ---------- */
 function shell(title,tabs,cur){
@@ -245,7 +310,7 @@ async function loadTpl(){
 }
 
 /* ---------- admin ---------- */
-let S=[],L={unis:[],rots:[]},R=[];
+let S=[],L={unis:[],rots:[]},R=[],A=[];
 // rotation names exactly as the admin listed them
 const ROTS=['الاشعه','الاطفال','الباطنة العامة','الجراحة العامة','الخاصات','الرمد','الطوارئ','النساء والتوليد','النفسية والعصبية','العناية والتخدير','الصدر','طب الاسرة','القلب والصدر','المسالك البولية'];
 const OLD=['الباطنة العامة','النساء والتوليد','الاطفال','الجراحة العامة','الطوارئ','الخاصات'];
@@ -257,13 +322,14 @@ const RMAP=Object.fromEntries([...ROTS.map(n=>[rkey(n),n]),...Object.entries(ALI
 const fixRot=n=>RMAP[rkey(n)]||String(n||'').trim();
 async function adminStart(){
   [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
+  try{A=await all(db.collection('applications'))}catch(x){console.error('applications',x);A=[]}
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
   home();
   // students added after publishing get the saved default (only missing ones, server time)
   if(synced)try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nراجعي إيصالات الطلبة دول.');
 }
-const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['abs','الغياب',absences],['rep','التقارير',()=>report()],['acc','الحسابات',accounts]];
+const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['apps','طلبات التسجيل',()=>applications()],['abs','الغياب',absences],['rep','التقارير',()=>report()],['acc','الحسابات',accounts]];
 const page=(tab,html)=>{shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
@@ -288,7 +354,7 @@ const stOf=s=>s.status||(s.evacuated?'evacuated':'active');
 const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>active().filter(s=>s.end&&s.end<today());
 function home(){
-  page('home',()=>`<div class="row">${[['إيصالات مستنية',R.length,requests],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  page('home',()=>`<div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات التسجيل',A.length,()=>applications()],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. روح لـ"الحسابات" واستورد بيانات البرنامج القديم.</p>')));
 }
 function dutiesPage(){
@@ -305,10 +371,25 @@ function students(mode){
     $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],list.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),esc(s.fp),esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))]))+exportBar();document.querySelectorAll('#lst table').forEach(t=>paginate(t))};
   $('q').oninput=draw;$('ev').onchange=$('su').onchange=draw;draw();
 }
-async function edit(student){
+// admin page: students who filled the registration form and wait for review
+async function applications(){
+  try{A=await all(db.collection('applications'))}catch(x){console.error(x);return alert('تعذر تحميل طلبات التسجيل: '+(x.code||x.message)+'\nغالبًا قواعد الأمان لسه ما اتعدلتش.')}
+  A.sort((x,y)=>(x.name||'').localeCompare(y.name||'','ar'));
+  page('apps',()=>card('طلبات التسجيل ('+A.length+')',table(['الاسم','الموبايل','الجامعة','النظام','المدة','البداية',''],A.map(a=>[esc(a.name),esc(a.phone),esc(a.uni),a.system==='new'?'جديد - سنة '+(a.year===2?'ثانية':'أولى'):'قديم',a.months+' شهر',dmy(a.start),btn('مراجعة وتفعيل',()=>edit(null,a),'p')+' '+btn('حذف',async()=>{if(!confirm('حذف طلب '+a.name+'؟'))return;await db.collection('applications').doc(a.id).delete();await applications()},'d')]))));
+  document.querySelectorAll('#m table').forEach(t=>paginate(t))}
+// link the student's own login (created at registration) to the saved student: he then logs in with the fingerprint number and his own password
+async function activateApp(a,s){
+  const fp=String(s.fp||'').replace(/\//g,'');
+  s.loginFp=fp;
+  await Promise.all([db.collection('logins').doc(a.id).set({sid:s.id,must:false,suspended:!!s.suspended}),db.collection('fpmap').doc(fp).set({email:a.email}),saveStudent(s)]);
+  await db.collection('applications').doc(a.id).delete();
+  A=A.filter(x=>x.id!==a.id)}
+async function edit(student,app){
   if(student){const fresh=await one('students',student.id);if(fresh){Object.assign(student,fresh)}}
   const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,months:12,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active'};
   if(student)s.months=durOf(s);
+  // opened from a registration request: start from what the student entered
+  if(app&&!student){Object.assign(s,{name:app.name||'',phone:app.phone||'',address:app.address||'',uni:app.uni||'',system:app.system||'old',year:+app.year||1,months:app.months||12,start:app.start||'',rotations:(app.rotations||[]).map(r=>({...r}))});s.end=s.rotations.length?s.rotations[s.rotations.length-1].end:(s.start?endOf(s.start,s.months):'')}
   const month=nextMonth();
   const note=student?await one('notes',s.id):null;
   const mab={};if(student)(await all(db.collection('absences').where('sid','==',s.id))).filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
@@ -339,14 +420,17 @@ async function edit(student){
     document.querySelectorAll('.ma').forEach(i=>{const m=i.dataset.m;(mab[m]=mab[m]||{})[i.dataset.k]=i.value});readPays()};
   const save=async()=>{
     read();if(payConflict)return;if(!s.name)return alert('اكتب الاسم.');
+    if(app&&!s.fp)return alert('اكتبي رقم البصمة الأول عشان الحساب يتفعل.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
     for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m,allowPart:true});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
     await syncSuspend(s);
     await Promise.all([saveStudent(s),db.collection('notes').doc(s.id).set({text:$('f_note').value})]);
     const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;
     let msg='تم الحفظ ✓';
-    if(s.fp&&s.loginFp!==s.fp){try{if(await makeAccount(s))msg+='\nتم عمل حساب للطالب. اليوزر: '+s.fp+' وكلمة السر: '+DEFAULT_PW}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). اعمله من صفحة الحسابات.'}}
-    alert(msg);return true};
+    let activated=false;
+    if(app){try{await activateApp(app,s);activated=true;app=null;msg+='\nتم تفعيل حساب الطالب. يدخل برقم البصمة '+s.fp+' وكلمة السر اللي اختارها.'}catch(x){msg+='\nالطالب اتحفظ لكن التفعيل ما تمش ('+(x.code||x.message)+').'}}
+    else if(s.fp&&s.loginFp!==s.fp){try{if(await makeAccount(s))msg+='\nتم عمل حساب للطالب. اليوزر: '+s.fp+' وكلمة السر: '+DEFAULT_PW}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). اعمله من صفحة الحسابات.'}}
+    alert(msg);if(activated)applications();return true};
   const saveAbs=async()=>{
     read();const b=db.batch(),n=v=>v===''||v==null?null:+v;
     for(const m of monthsSoFar(s)){const v=mab[m]||{},am=n(v.am),duty=n(v.duty);
