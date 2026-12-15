@@ -311,6 +311,7 @@ async function edit(student){
     read();if(payConflict)return;if(!s.name)return alert('اكتب الاسم.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
     for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m,allowPart:true});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
+    await syncSuspend(s);
     await Promise.all([saveStudent(s),db.collection('notes').doc(s.id).set({text:$('f_note').value})]);
     const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;
     let msg='تم الحفظ ✓';
@@ -327,8 +328,8 @@ async function edit(student){
     const v=!s.suspended;if(v&&!confirm('إيقاف حساب '+s.name+'؟ مش هيقدر يدخل لحد ما تشغليه.'))return;
     const ls=await all(db.collection('logins').where('sid','==',s.id));
     await Promise.all(ls.map(l=>db.collection('logins').doc(l.id).update({suspended:v})));
-    await db.collection('students').doc(s.id).update({suspended:v});
-    read();s.suspended=v;const i=S.findIndex(x=>x.id===s.id);if(i>=0)S[i].suspended=v;
+    await db.collection('students').doc(s.id).update({suspended:v,autoSusp:firebase.firestore.FieldValue.delete()});
+    read();s.suspended=v;delete s.autoSusp;const i=S.findIndex(x=>x.id===s.id);if(i>=0)S[i].suspended=v;
     alert(v?'تم إيقاف الحساب ✓':'تم تشغيل الحساب ✓');draw()};
   let dmon=month,firstRot='';
   // add a university / rotation name on the spot (saved to the shared lists)
@@ -369,7 +370,7 @@ async function edit(student){
         if(n>1&&!confirm('الإيصال بمبلغ '+money(amount)+' يغطي '+n+' شهور من '+ms[0]+' إلى '+ms[n-1]+' ('+money(amount/n)+' لكل شهر).'+(f&&amount/n!==f?'\nتنبيه: مبلغ الطالب الشهري '+money(f):'')+'\nتسجيله؟'))return;
         {const d=dupReceipt(receipt,{sid:s.id,pays:s.pays});if(d)return alert('رقم الوصل '+receipt+' متسجل قبل كده عند '+d+'. مينفعش يتكرر.')}
         s.fee=s.fee||amount/n;
-        ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري (مثلًا ضعفه) بيتسجل تلقائيًا على شهور متتالية من الشهر المختار. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
+        ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>تقدر تعدل الشهر ورقم الوصل والتاريخ والمبلغ مباشرة في الجدول. لو الوصل بيغطي أكتر من شهر، تغيير رقمه أو تاريخه في شهر بيتغير في باقي شهوره. لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري بيتسجل تلقائيًا على شهور متتالية. ولو اخترت "أمر دفع" بيتسجل على فترة التدريب كلها بمبلغها كامل. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?table(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
     +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
@@ -593,7 +594,17 @@ async function removeLogin(s){
   if(s.loginFp)await db.collection('fpmap').doc(s.loginFp).delete();
 }
 const DEFAULT_PW='1234567800';
+// a student who is not "active" (seconded / dropped / evacuated) is locked out automatically.
+// when he goes back to active, only an account we closed ourselves (autoSusp) is reopened; a manual suspension stays.
+async function syncSuspend(s){
+  const na=stOf(s)!=='active';
+  if(na&&!s.suspended){s.suspended=true;s.autoSusp=true}
+  else if(!na&&s.suspended&&s.autoSusp){s.suspended=false;delete s.autoSusp}
+  else return false;
+  for(const l of await all(db.collection('logins').where('sid','==',s.id)))await db.collection('logins').doc(l.id).update({suspended:s.suspended});
+  return true}
 async function makeAccount(s){
+  if(stOf(s)!=='active'&&!s.suspended){s.suspended=true;s.autoSusp=true}
   const fp=String(s.fp||'').replace(/\//g,'');
   if(!fp){alert('الطالب ملوش رقم بصمة. اكتبه واحفظ الأول.');return}
   const email='s'+rand(14)+'@interns.app',pw=DEFAULT_PW;
@@ -627,7 +638,12 @@ function accounts(){
   +card('حسابات الطلبة',`<p>من غير حساب: ${need().length} · من غير رقم بصمة: ${active().filter(s=>!s.fp).length}</p>${btn('إنشاء الحسابات',async()=>{
     const made=[];let err='';
     try{for(const s of need()){if(S.some(x=>x!==s&&x.loginFp===s.fp))continue;const p=await makeAccount(s);made.push([esc(s.name),esc(s.fp),p])}}catch(x){err=x.code||x.message}
-    $('out').innerHTML=(err?`<p class="warn">وقف بسبب: ${esc(err)}. اطبع اللي اتعمل، وكمل بعد ساعة.</p>`:'')+'<p>تم إنشاء '+made.length+' حساب. اليوزر هو رقم البصمة.</p>'+table(['الاسم','البصمة','كلمة السر الافتراضية'],made)+exportBar()},'p')}<div id="out"></div>`));
+    $('out').innerHTML=(err?`<p class="warn">وقف بسبب: ${esc(err)}. اطبع اللي اتعمل، وكمل بعد ساعة.</p>`:'')+'<p>تم إنشاء '+made.length+' حساب. اليوزر هو رقم البصمة.</p>'+table(['الاسم','البصمة','كلمة السر الافتراضية'],made)+exportBar()},'p')} ${btn('إغلاق حسابات غير النشطين',async()=>{
+    const list=S.filter(s=>stOf(s)!=='active'&&!s.suspended);
+    if(!list.length)return alert('كل الطلبة غير النشطين حساباتهم مقفولة بالفعل ✓');
+    if(!confirm('إغلاق حسابات '+list.length+' طالب غير نشط (منتدب أو منقطع أو تم الإخلاء)؟'))return;
+    for(const s of list){await syncSuspend(s);await db.collection('students').doc(s.id).update({suspended:true,autoSusp:true})}
+    alert('تم إغلاق '+list.length+' حساب ✓');accounts()},'d')}<div id="out"></div>`));
   $('imp').onchange=async e=>{
     try{
       const m=(await e.target.files[0].text()).match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/);
