@@ -84,6 +84,11 @@ function passwordView(user){
 
 /* ---------- self registration (student fills his data, admin reviews and activates) ---------- */
 // second app's database: the student is signed in there only while sending the request
+const MAILRX=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// a student with no e-mail on file cannot use the program until he registers one
+function mailView(s,sid){
+  acts={};document.body.className='stu';
+  $('app').innerHTML=`<header><b>${esc(s.name)}</b>${btn('خروج',()=>auth.signOut())}</header><div class="c" style="max-width:380px;margin:30px auto"><h2>سجل الإيميل بتاعك</h2><p>لازم تسجل الإيميل قبل ما تستخدم البرنامج.</p><label>الإيميل<input id="ml1" type="email" dir="ltr"></label><label>اكتبه تاني<input id="ml2" type="email" dir="ltr"></label>${btn('حفظ',async()=>{const a=$('ml1').value.trim(),b=$('ml2').value.trim();if(!MAILRX.test(a))return alert('اكتب إيميل صحيح.');if(a.toLowerCase()!==b.toLowerCase())return alert('الإيميلين مش متطابقين.');await db.collection('students').doc(sid).update({mail:a,phone:s.phone||'',extraPhones:s.extraPhones||[],address:s.address||''});await studentStart(sid)},'p')}</div>`}
 let fs2;const app2fs=()=>{if(!fs2){fs2=firebase.app('second').firestore();try{fs2.settings({experimentalAutoDetectLongPolling:true,merge:true})}catch(x){}}return fs2};
 // rotations picked in order for a training shorter than 12 months; dates are laid out automatically
 function genNames(s,names){
@@ -112,6 +117,7 @@ function registerView(msg=''){
   $('app').innerHTML=`<header><b>تسجيل بيانات جديدة</b></header><div style="max-width:420px;margin:20px auto;padding:10px"><div class="c">
   <label>الاسم<input id="rg_name"></label>
   <label>الموبايل<input id="rg_phone" type="tel"></label>
+  <label>الإيميل<input id="rg_mail" type="email" dir="ltr"></label>
   <label>العنوان<textarea id="rg_adr" maxlength="300"></textarea></label>
   <label>الجامعة<select id="rg_uni">${opts([['','اختار'],...UNIS,['other','جامعة أخرى']],'')}</select></label>
   <label id="rg_ow" style="display:none">اسم الجامعة<input id="rg_uo"></label>
@@ -130,10 +136,11 @@ async function submitReg(){
   const g=id=>$(id).value,msg=t=>{$('rg_msg').textContent=t},name=g('rg_name').trim(),phone=digits(g('rg_phone')).replace(/[\s-]/g,''),adr=g('rg_adr').trim(),uni=g('rg_uni')==='other'?g('rg_uo').trim():g('rg_uni'),pw=g('rg_p1');
   if(!name||!adr||!uni||!g('rg_start'))return msg('املا كل الخانات.');
   if(!/^\+?\d{10,14}$/.test(phone))return msg('راجع رقم الموبايل.');
+  const mail=g('rg_mail').trim();if(!MAILRX.test(mail))return msg('اكتب إيميل صحيح.');
   if(pw.length<6||pw!==g('rg_p2'))return msg('كلمة السر لازم تكون 6 على الأقل ومتطابقة.');
   const r=regRots();if(!r)return msg('راجع تاريخ البداية والروتيشنات.');
   const email='p'+phone.replace(/\D/g,'')+'@interns.app',sys=g('rg_sys');
-  const data={name,phone,address:adr,uni,system:sys,year:sys==='new'?+g('rg_year'):1,months:+g('rg_dur'),start:g('rg_start'),rotations:r.rots,email,at:firebase.firestore.FieldValue.serverTimestamp()};
+  const data={name,phone,mail,address:adr,uni,system:sys,year:sys==='new'?+g('rg_year'):1,months:+g('rg_dur'),start:g('rg_start'),rotations:r.rots,email,at:firebase.firestore.FieldValue.serverTimestamp()};
   try{
     let cred;
     try{cred=await auth2.createUserWithEmailAndPassword(email,pw)}
@@ -217,6 +224,7 @@ function adminDutyForm(sid,month,cur,rots){
 async function studentStart(sid){
   const s=await one('students',sid);
   if(!s)return loginView('لا توجد بيانات لهذا الحساب.');
+  if(!s.mail)return mailView(s,sid);
   let warned=false;
   const go=async tab=>{
     shell(s.name,[['home','الرئيسية'],['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
@@ -267,9 +275,9 @@ async function studentStart(sid){
       m.innerHTML=card('الغياب الشهري',tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],[...ms.map(mm=>[mm,mo[mm]?mo[mm].am:'—',mo[mm]?mo[mm].duty:'—']),['<b>الإجمالي</b>','<b>'+sum('am')+'</b>','<b>'+sum('duty')+'</b>']]))
         +(a.length?card('تفاصيل الغياب',table(['التاريخ','النوع'],a.sort((x,y)=>y.date.localeCompare(x.date)).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي']))):'')}
     if(tab==='me')m.innerHTML=card('بياناتي',tableNS(['البيان','التفاصيل'],[['الاسم',s.name],['رقم البصمة',s.fp],['الجامعة',s.uni],['بداية التدريب',dmy(s.start)],['نهاية التدريب',dmy(s.end)]].map(([a,b])=>[a,esc(b)])))+card('الموبايل والعنوان',
-      `${[s.phone||'',...(s.extraPhones||[]),''].slice(0,5).map((v,i)=>`<label>${i?'موبايل إضافي':'الموبايل الأساسي'}<input class="ph" type="tel" value="${esc(v)}"></label>`).join('')}<label>العنوان<textarea id="adr" maxlength="300">${esc(s.address||'')}</textarea></label>
+      `${[s.phone||'',...(s.extraPhones||[]),''].slice(0,5).map((v,i)=>`<label>${i?'موبايل إضافي':'الموبايل الأساسي'}<input class="ph" type="tel" value="${esc(v)}"></label>`).join('')}<label>الإيميل<input id="eml" type="email" dir="ltr" value="${esc(s.mail||'')}"></label><label>العنوان<textarea id="adr" maxlength="300">${esc(s.address||'')}</textarea></label>
       ${btn('حفظ التعديل',async()=>{const list=[...document.querySelectorAll('.ph')].map(x=>digits(x.value).replace(/[\s-]/g,'')).filter(Boolean);if(!list.length)return alert('اكتب رقم موبايل واحد على الأقل.');if(list.some(x=>!/^\+?\d{10,14}$/.test(x)))return alert('راجع أرقام الموبايل.');
-        const d={phone:list[0],extraPhones:list.slice(1),address:$('adr').value.trim()};await db.collection('students').doc(sid).update(d);Object.assign(s,d);alert('تم الحفظ ✓');await go('me')},'p')}<p>تقدر تضيف رقم، احفظ، وهتظهر خانة جديدة.</p>`);
+        const mail=$('eml').value.trim();if(!MAILRX.test(mail))return alert('اكتب إيميل صحيح.');const d={phone:list[0],extraPhones:list.slice(1),address:$('adr').value.trim(),mail};await db.collection('students').doc(sid).update(d);Object.assign(s,d);alert('تم الحفظ ✓');await go('me')},'p')}<p>تقدر تضيف رقم، احفظ، وهتظهر خانة جديدة.</p>`);
     if(tab==='duty'||tab==='pay'||tab==='rot')m.querySelectorAll('table').forEach(t=>paginate(t));
     // absence limit: status per rotation + warning when exceeded
     try{const ab=await all(db.collection('absences').where('sid','==',sid)),rr=absRot([s],thisMonth(),ab.filter(x=>x.monthly),ab.filter(x=>x.date)),over=rr.filter(o=>o.over);
@@ -389,11 +397,11 @@ async function edit(student,app){
   const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,months:12,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active'};
   if(student)s.months=durOf(s);
   // opened from a registration request: start from what the student entered
-  if(app&&!student){Object.assign(s,{name:app.name||'',phone:app.phone||'',address:app.address||'',uni:app.uni||'',system:app.system||'old',year:+app.year||1,months:app.months||12,start:app.start||'',rotations:(app.rotations||[]).map(r=>({...r}))});s.end=s.rotations.length?s.rotations[s.rotations.length-1].end:(s.start?endOf(s.start,s.months):'')}
+  if(app&&!student){Object.assign(s,{name:app.name||'',phone:app.phone||'',mail:app.mail||'',address:app.address||'',uni:app.uni||'',system:app.system||'old',year:+app.year||1,months:app.months||12,start:app.start||'',rotations:(app.rotations||[]).map(r=>({...r}))});s.end=s.rotations.length?s.rotations[s.rotations.length-1].end:(s.start?endOf(s.start,s.months):'')}
   const month=nextMonth();
   const note=student?await one('notes',s.id):null;
   const mab={};if(student)(await all(db.collection('absences').where('sid','==',s.id))).filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
-  const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['extra','موبايلات إضافية'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
+  const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['mail','الإيميل'],['extra','موبايلات إضافية'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
   // the payments table is editable: fold its inputs (data-k = the month a row was drawn with) back into s.pays
   let payConflict='';
   const readPays=()=>{
