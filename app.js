@@ -152,8 +152,35 @@ async function studentStart(sid){
   if(!s)return loginView('لا توجد بيانات لهذا الحساب.');
   let warned=false;
   const go=async tab=>{
-    shell(s.name,[['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
+    shell(s.name,[['home','الرئيسية'],['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
     const m=$('m');
+    if(tab==='home'){
+      await syncTime(auth.currentUser.uid);
+      const t=today(),tm=thisMonth(),nm=nextMonth(),WD=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+      const[d1,d2,reqs,ab]=await Promise.all([one('duties',sid+'_'+tm),one('duties',sid+'_'+nm),all(db.collection('requests').where('sid','==',sid)),all(db.collection('absences').where('sid','==',sid))]);
+      const nxt=[...(d1?.duties||[]),...(d2?.duties||[])].filter(x=>x.date>=t).sort((a,b)=>a.date.localeCompare(b.date))[0];
+      const badge=(txt,bg,fg)=>`<span style="background:${bg};color:${fg};padding:2px 10px;border-radius:12px;font-size:12px;font-weight:600">${txt}</span>`;
+      const bar=(pct,color)=>`<div style="height:8px;background:var(--tint);border-radius:4px;margin-top:8px"><div style="width:${pct}%;height:8px;background:${color};border-radius:4px"></div></div>`;
+      const row=(a,b)=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${a}</span><span>${b}</span></div>`;
+      const dd=(a,b)=>Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/864e5)+1;
+      const hero=nxt?`<div style="background:var(--pri);color:#fff;border-radius:18px;padding:16px;margin-bottom:12px"><div style="font-size:13px;opacity:.85">${nxt.date===t?'نبطشيتك النهاردة':'نبطشيتك الجاية'}</div><div style="font-size:24px;font-weight:700;margin:4px 0">${WD[new Date(nxt.date+'T12:00:00').getDay()]} ${dmy(nxt.date)}</div><div style="font-size:14px">${nxt.type==='mid'?'ميد 1م – 7م':'مبيت 7م – 8ص'} · الروتيشن: ${esc(rotAt(s.rotations,nxt.date))}</div></div>`
+        :`<div style="background:var(--pri);color:#fff;border-radius:18px;padding:16px;margin-bottom:12px"><div style="font-size:13px;opacity:.85">نبطشيتك الجاية</div><div style="font-size:16px;font-weight:700;margin:4px 0">مفيش نبطشيات جاية مسجلة</div>${btn('النبطشيات',()=>go('duty'))}</div>`;
+      let html=hero;
+      if(inTraining(s,tm)){
+        const hit=r=>Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i)).includes(tm);
+        const st=s.pays?.[tm]?badge('متأكد ✓','#dcfce7','#166534'):reqs.some(r=>r.status==='pending'&&hit(r))?badge('مستني التأكيد','#fef3c7','#92400e'):reqs.some(r=>r.status==='no'&&hit(r))?badge('مرفوض','#fee2e2','#991b1b'):badge('لم يسجل','#e5e7eb','#374151');
+        html+=card('إيصال شهر '+tm,row(st,s.pays?.[tm]?'':btn('إضافة إيصال',()=>go('pay'),'p')));
+      }
+      const cr=(s.rotations||[]).find(r=>r.start&&r.end&&r.start<=t&&t<=r.end);
+      try{const rr=absRot([s],tm,ab.filter(x=>x.monthly),ab.filter(x=>x.date)),o=rr.find(x=>x.rname===cr?.name)||rr[rr.length-1];
+        if(o){const used=o.am+o.duty,pct=Math.min(100,Math.round(used/(o.limit||1)*100));
+          html+=card('الغياب المسموح',row(esc(o.rname),'<b>'+used+' / '+o.limit+'</b>')+bar(pct,o.over?'#dc2626':pct>=75?'#f59e0b':'var(--pri)')+(o.over?'<p class="warn">متجاوز بـ '+o.excess+' يوم. كلم مسئول أطباء الامتياز.</p>':''))}
+      }catch(x){console.error(x)}
+      if(cr){const tot=dd(cr.start,cr.end),el=Math.min(tot,dd(cr.start,t)),N=Math.max(1,Math.round(tot/30.44)),X=Math.min(N,Math.floor((el-1)/30.44)+1);
+        html+=card('الروتيشن الحالي',row(esc(cr.name),'شهر '+X+' من '+N)+bar(Math.round(el/tot*100),'var(--pri)')+'<p>من '+dmy(cr.start)+' إلى '+dmy(cr.end)+'</p>')}
+      else html+=card('الروتيشن الحالي','<p>مفيش روتيشن حالي.</p>');
+      m.innerHTML=html;
+    }
     if(tab==='duty'){
       await syncTime(auth.currentUser.uid);
       const nm=nextMonth(),open=windowOpen();
@@ -184,7 +211,7 @@ async function studentStart(sid){
         if(!warned){warned=true;alert('تنبيه: تجاوزت الحد المسموح للغياب.\n'+t+'\nبرجاء التواصل مع المسئول.')}}
     }catch(x){console.error(x)}
   };
-  await go('duty');
+  await go('home');
 }
 
 
