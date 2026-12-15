@@ -48,6 +48,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
 /* ---------- login ---------- */
 function loginView(msg=''){
   acts={};
+  document.body.className='';
   $('app').innerHTML=`<header><b>برنامج أطباء الامتياز</b></header><div style="max-width:360px;margin:30px auto;padding:10px"><div class="c">
   <label>رقم البصمة (الأدمن يكتب الإيميل)<input id="u" autocomplete="username"></label>
   <label>كلمة السر<input id="pw" type="password" autocomplete="current-password"></label>
@@ -82,6 +83,7 @@ function passwordView(user){
 /* ---------- shared ---------- */
 function shell(title,tabs,cur){
   acts={};
+  document.body.className=title==='لوحة الأدمن'?'adm':'stu';
   $('app').innerHTML=`<header><b>${esc(title)}</b>${btn('خروج',()=>auth.signOut())}</header><div class="wrap"><nav>${tabs.map(([k,l,fn])=>btn(l,fn,k===cur?'p':'')).join('')}</nav><main id="m"></main></div>`;
 }
 const card=(title,html)=>`<div class="c"><h2>${title}</h2>${html}</div>`;
