@@ -283,11 +283,32 @@ async function edit(student){
   const[note,duty]=student?await Promise.all([one('notes',s.id),one('duties',s.id+'_'+month)]):[null,null];
   const mab={};if(student)(await all(db.collection('absences').where('sid','==',s.id))).filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
   const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['extra','موبايلات إضافية'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
+  // the payments table is editable: fold its inputs (data-k = the month a row was drawn with) back into s.pays
+  let payConflict='';
+  const readPays=()=>{
+    payConflict='';
+    const els=[...document.querySelectorAll('.pe[data-f="month"]')];if(!els.length)return;
+    const old=s.pays||{},v=(k,f)=>document.querySelector('.pe[data-k="'+k+'"][data-f="'+f+'"]')?.value,rx=/^\d{4}-(0[1-9]|1[0-2])$/;
+    const rows=els.filter(e=>old[e.dataset.k]).map(e=>{const k=e.dataset.k,o=old[k],mm=digits(e.value);return{k,o,month:rx.test(mm)?mm:k,receipt:digits(v(k,'receipt')??o.receipt),date:v(k,'date')??(o.date||''),amount:+(v(k,'amount')||0)}});
+    // one receipt can cover several months: changing its number or date on one row changes it on the others too
+    rows.forEach(r=>{if(!r.o.part)return;['receipt','date'].forEach(f=>{if(r[f]===(r.o[f]||''))return;rows.forEach(q=>{if(q!==r&&q.o.part&&norm(q.o.receipt)===norm(r.o.receipt)&&q[f]===(q.o[f]||''))q[f]=r[f]})})});
+    const seen=new Set();let dup='';rows.forEach(r=>{if(seen.has(r.month))dup=r.month;seen.add(r.month)});
+    if(dup){payConflict=dup;alert('الشهر '+dup+' مكرر في المدفوعات. راجع الشهور (تم تجاهل تعديلات المدفوعات الأخيرة).');return}
+    const np={};rows.forEach(r=>{np[r.month]={...r.o,receipt:r.receipt,date:r.date,amount:r.amount}});s.pays=np};
+  // all calendar months of the training period (a payment order covers all of them)
+  const orderMonths=()=>{if(!s.start)return[];const a=s.start.slice(0,7),b=s.end?s.end.slice(0,7):addMonth(a,durOf(s)-1),r=[];for(let m=a;m<=b&&r.length<60;m=addMonth(m,1))r.push(m);return r};
+  const orderPick=()=>{
+    const on=!!$('ak').value;$('ar').disabled=on;$('an').disabled=on;
+    if(!on){$('hint').textContent='';return}
+    read();const ms=orderMonths(),f=+s.fee||0;
+    if(!ms.length){$('ak').value='';$('ar').disabled=false;$('an').disabled=false;return alert('حدد بداية التدريب الأول (واحفظ الطالب لو جديد).')}
+    $('am').value=ms[0];if(f)$('aa').value=f*ms.length;
+    $('hint').textContent='أمر الدفع بيغطي فترة التدريب كلها: '+ms.length+' شهر من '+ms[0]+' إلى '+ms[ms.length-1]+(f?' · المبلغ '+money(f*ms.length):' · اكتب المبلغ الإجمالي')};
   const read=()=>{F.forEach(([k,,t])=>s[k]=t==='number'?+$('f_'+k).value:t==='date'?$('f_'+k).value:digits($('f_'+k).value));s.extraPhones=s.extra.split(/[-،,\s]+/).filter(Boolean);delete s.extra;s.uni=$('f_uni').value;s.system=$('f_sys').value;s.year=+$('f_year').value;s.months=+$('f_dur').value||12;s.status=$('f_status').value;s.evacuated=s.status==='evacuated';
     s.rotations=s.rotations.map((r,i)=>({name:$('rn'+i).value,start:$('rs'+i).value,end:$('re'+i).value}));
-    document.querySelectorAll('.ma').forEach(i=>{const m=i.dataset.m;(mab[m]=mab[m]||{})[i.dataset.k]=i.value})};
+    document.querySelectorAll('.ma').forEach(i=>{const m=i.dataset.m;(mab[m]=mab[m]||{})[i.dataset.k]=i.value});readPays()};
   const save=async()=>{
-    read();if(!s.name)return alert('اكتب الاسم.');
+    read();if(payConflict)return;if(!s.name)return alert('اكتب الاسم.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
     for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m,allowPart:true});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
     await Promise.all([saveStudent(s),db.collection('notes').doc(s.id).set({text:$('f_note').value})]);
@@ -334,13 +355,16 @@ async function edit(student){
       <label>ملحوظات (إنت بس اللي تشوفها)<textarea id="f_note">${esc(note?.text||'')}</textarea></label>`)
     +card('الروتيشنات',s.rotations.map((r,i)=>`<div class="row"><select id="rn${i}">${opts([...new Set([...L.rots,r.name])],r.name)}</select>${btn('＋',addRot(i))}<input type="date" id="rs${i}" value="${r.start}"><input type="date" id="re${i}" value="${r.end}">${btn('✕',()=>{read();s.rotations.splice(i,1);draw()},'d')}</div>`).join('')
       +`<div class="row">${btn('＋ دورة',()=>{read();s.rotations.push({name:L.rots[0],start:'',end:''});draw()})}${btn('＋ روتيشن جديد',async()=>{const v=(prompt('اسم الروتيشن الجديد:')||'').trim();if(!v)return;read();if(!L.rots.includes(v))L.rots=[...L.rots,v];await saveLists();s.rotations.push({name:v,start:'',end:''});draw()})}<label>أول روتيشن<select id="first">${opts(s.system==='old'?OLD:s.year===2?Y2:Y1,firstRot)}</select></label>${btn('توزيع تلقائي من تاريخ البداية',()=>{firstRot=$('first').value;read();if(!s.start)return alert('حدد بداية التدريب.');if(s.rotations.length&&!confirm('الروتيشنات الحالية هتتبدل بتوزيع جديد. تكمل؟'))return;generate(s,firstRot);draw()})}</div>`)
-    +card('المدفوعات',table(['الشهر','الوصل','التاريخ','المبلغ',''],Object.entries(s.pays).sort().map(([k,p])=>[k,esc(p.receipt),dmy(p.date),money(p.amount),btn('تعديل المدة',editSpan(k))+' '+btn('حذف',()=>{if(!confirm('حذف إيصال '+k+'؟'))return;read();
-        const later=[];for(let m=addMonth(k,1);s.pays[m];m=addMonth(m,1))later.push(m);delete s.pays[k];
-        if(later.length){let prev=k;for(const m of later){s.pays[prev]=s.pays[m];prev=m}delete s.pays[prev]}
+    +card('المدفوعات',table(['الشهر','الوصل','التاريخ','المبلغ',''],Object.entries(s.pays).sort().map(([k,p])=>[`<input class="pe" type="month" data-k="${esc(k)}" data-f="month" value="${esc(k)}" style="width:140px">`,`<input class="pe" data-k="${esc(k)}" data-f="receipt" value="${esc(p.receipt)}" style="width:130px">`,`<input class="pe" type="date" data-k="${esc(k)}" data-f="date" value="${esc(p.date||'')}" style="width:150px">`,`<input class="pe" type="number" min="0" step="any" data-k="${esc(k)}" data-f="amount" value="${esc(p.amount)}" style="width:110px">`,btn('حذف',()=>{if(!confirm('حذف إيصال '+k+'؟'))return;
+        const cur=document.querySelector('.pe[data-k="'+k+'"][data-f="month"]')?.value||k;read();if(payConflict)return;const kk=s.pays[cur]?cur:k;
+        const later=[];for(let m=addMonth(kk,1);s.pays[m];m=addMonth(m,1))later.push(m);delete s.pays[kk];
+        if(later.length){let prev=kk;for(const m of later){s.pays[prev]=s.pays[m];prev=m}delete s.pays[prev]}
         draw()},'d')]))
       +`<div class="row"><label>الشهر<input type="month" id="am" value="${nextPayMonth(s.pays,R.filter(r=>r.sid===s.id).map(r=>({month:addMonth(r.month,(r.n||1)-1)})))}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" data-fee="${s.fee||0}" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label><label>عدد الشهور<select id="an">${opts([['','تلقائي حسب المبلغ'],...Array.from({length:12},(_,i)=>String(i+1))],'')}</select></label>
-      ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');const f=+s.fee||0,sel=+$('an').value,n=sel||(f&&amount>f&&amount%f===0?Math.min(amount/f,12):1),ms=Array.from({length:n},(_,i)=>addMonth(m,i)),busy=ms.find(x=>s.pays[x]);
-        if(busy)return alert('الشهر '+busy+' متسجل.');
+      ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(payConflict)return;if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');
+        const om=$('ak').value?orderMonths():null;if($('ak').value&&!om.length)return alert('حدد بداية التدريب الأول (واحفظ الطالب لو جديد).');
+        const f=+s.fee||0,sel=+$('an').value,n=om?om.length:(sel||(f&&amount>f&&amount%f===0?Math.min(amount/f,12):1)),ms=om||Array.from({length:n},(_,i)=>addMonth(m,i)),busy=ms.find(x=>s.pays[x]);
+        if(busy)return alert('الشهر '+busy+' متسجل.'+(om?' احذف إيصالاته الأول عشان أمر الدفع يغطي المدة كلها.':''));
         if(n===1&&f&&amount!==f&&!confirm('المبلغ مختلف عن مبلغ الطالب. تكمل؟'))return;
         if(n>1&&!confirm('الإيصال بمبلغ '+money(amount)+' يغطي '+n+' شهور من '+ms[0]+' إلى '+ms[n-1]+' ('+money(amount/n)+' لكل شهر).'+(f&&amount/n!==f?'\nتنبيه: مبلغ الطالب الشهري '+money(f):'')+'\nتسجيله؟'))return;
         {const d=dupReceipt(receipt,{sid:s.id,pays:s.pays});if(d)return alert('رقم الوصل '+receipt+' متسجل قبل كده عند '+d+'. مينفعش يتكرر.')}
@@ -354,6 +378,7 @@ async function edit(student){
       if($('first'))firstRot=$('first').value;if(id==='f_sys'||id==='f_year')firstRot='';
       read();if(syncEnd&&s.start)s.end=endOf(s.start,s.months);
       if(!student&&s.start)generate(s,firstRot);draw()}});
+    $('ak').onchange=orderPick;
     if(student){$('dutym').onchange=e=>{if(!e.target.value)return;dmon=e.target.value;loadDuty(dmon)};loadDuty(dmon)}
   };
   draw();
