@@ -188,7 +188,7 @@ async function studentStart(sid){
       const nm=nextMonth();
       const now=await one('duties',sid+'_'+thisMonth());
       m.innerHTML=card('نبطشيات '+thisMonth(),table(['التاريخ','النوع','الروتيشن'],(now?.duties||[]).map(d=>[dmy(d.date),d.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,d.date))])))+card('الشهر الجديد '+nm,`<p>نبطشيات الشهر الجديد مخفية. اضغطي الزر لو عايزة تشوفيها أو تسجليها.</p>${btn('عرض نبطشيات الشهر الجديد',async()=>{await syncTime(auth.currentUser.uid);const open=windowOpen(),next=await one('duties',sid+'_'+nm);$('newbox').innerHTML=`<p>${!synced?'<b class="warn">تعذر قراءة وقت السيرفر، التعديل متوقف. تأكد من الاتصال وحدث الصفحة.</b>':open?'التعديل مفتوح لحد آخر يوم 28.':'التعديل بيفتح من بداية يوم 25 لحد آخر يوم 28.'}</p>`+dutyForm(sid,nm,next,open,s.rotations)})}<div id="newbox"></div>`)
-        +card('النبطشيات السابقة',(past=>past.length?`<p>اختاري الشهر واضغطي "عرض".</p><div class="row"><select id="pastm">${opts(past,'')}</select>${btn('عرض',async()=>{const mo=$('pastm').value,d=await one('duties',sid+'_'+mo);$('pastbox').innerHTML=d?.duties?.length?table(['التاريخ','النوع','الروتيشن'],d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,x.date))])):'<p>لا توجد نبطشيات مسجلة لهذا الشهر.</p>'})}</div><div id="pastbox"></div>`:'<p>لا توجد شهور سابقة.</p>')(monthsOf(s).filter(x=>x<thisMonth()).reverse().slice(0,24)));
+        +card('النبطشيات السابقة',(past=>past.length?`<p>اختاري الشهر واضغطي "عرض".</p><div class="row"><select id="pastm">${opts(past,'')}</select>${btn('عرض',async()=>{const mo=$('pastm').value,d=await one('duties',sid+'_'+mo);$('pastbox').innerHTML=d?.duties?.length?table(['التاريخ','النوع','الروتيشن'],d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.type==='mid'?'ميد':'مبيت',esc(rotAt(s.rotations,x.date))])):'<p>لا توجد نبطشيات مسجلة لهذا الشهر.</p>';document.querySelectorAll('#pastbox table').forEach(t=>paginate(t))})}</div><div id="pastbox"></div>`:'<p>لا توجد شهور سابقة.</p>')(monthsOf(s).filter(x=>x<thisMonth()).reverse().slice(0,24)));
     }
     if(tab==='pay'){
       const reqs=await all(db.collection('requests').where('sid','==',sid));
@@ -205,6 +205,7 @@ async function studentStart(sid){
       `${[s.phone||'',...(s.extraPhones||[]),''].slice(0,5).map((v,i)=>`<label>${i?'موبايل إضافي':'الموبايل الأساسي'}<input class="ph" type="tel" value="${esc(v)}"></label>`).join('')}<label>العنوان<textarea id="adr" maxlength="300">${esc(s.address||'')}</textarea></label>
       ${btn('حفظ التعديل',async()=>{const list=[...document.querySelectorAll('.ph')].map(x=>digits(x.value).replace(/[\s-]/g,'')).filter(Boolean);if(!list.length)return alert('اكتب رقم موبايل واحد على الأقل.');if(list.some(x=>!/^\+?\d{10,14}$/.test(x)))return alert('راجع أرقام الموبايل.');
         const d={phone:list[0],extraPhones:list.slice(1),address:$('adr').value.trim()};await db.collection('students').doc(sid).update(d);Object.assign(s,d);alert('تم الحفظ ✓');await go('me')},'p')}<p>تقدر تضيف رقم، احفظ، وهتظهر خانة جديدة.</p>`);
+    if(tab==='duty'||tab==='pay'||tab==='rot')m.querySelectorAll('table').forEach(t=>paginate(t));
     // absence limit: status per rotation + warning when exceeded
     try{const ab=await all(db.collection('absences').where('sid','==',sid)),rr=absRot([s],thisMonth(),ab.filter(x=>x.monthly),ab.filter(x=>x.date)),over=rr.filter(o=>o.over);
       if(tab==='abs'&&rr.length)m.insertAdjacentHTML('afterbegin',card('الغياب المسموح في الروتيشن',table(['الروتيشن','صباحي','نبطشيات','الإجمالي','المسموح','الحالة'],rr.map(o=>[esc(o.label),o.am,o.duty,o.am+o.duty,o.limit,o.over?'<b class="warn">متجاوز بـ '+o.excess+' يوم</b>':'تمام'])))+'');
@@ -301,7 +302,7 @@ function students(mode){
   const draw=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value;
     if(mode!=='ended'&&!q&&!ev&&!u){$('lst').innerHTML='<p>اكتب اسم أو رقم بصمة أو موبايل، أو اختار جامعة أو حالة عشان تظهر الأسماء.</p>';return}
     const list=(mode==='ended'?ended():S.filter(s=>ev==='all'||(ev===''?!s.evacuated:stOf(s)===ev))).filter(s=>!u||s.uni===u).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone+' '+(s.extraPhones||[]).join(' ')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
-    $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],list.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),esc(s.fp),esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))]))+exportBar()};
+    $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],list.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),esc(s.fp),esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))]))+exportBar();document.querySelectorAll('#lst table').forEach(t=>paginate(t))};
   $('q').oninput=draw;$('ev').onchange=$('su').onchange=draw;draw();
 }
 async function edit(student){
@@ -437,6 +438,7 @@ function requests(){
     const v=prompt('عدد الشهور (1 إلى 12):',r.n||1);if(v===null)return;const n=Math.floor(+digits(v));if(!(n>=1&&n<=12))return alert('اكتب رقم من 1 لـ12.');
     const f=+S.find(x=>x.id===r.sid)?.fee||0,d={month:st,n};if(f)d.amount=f*n;await db.collection('requests').doc(r.id).update(d);Object.assign(r,d);requests()};
   page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطالب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(monthLabel(r)),esc(r.receipt)+(dupReceipt(r.receipt,{reqId:r.id})?' <span class="warn">(رقم مكرر: '+esc(dupReceipt(r.receipt,{reqId:r.id}))+')</span>':''),dmy(r.date),money(r.amount)+(s?.fee&&s.fee*(r.n||1)!==r.amount?' <span class="warn">(المطلوب '+money(s.fee*(r.n||1))+')</span>':''),btn('تعديل المدة',()=>editReq(r))+' '+btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
+  document.querySelectorAll('#m table').forEach(t=>paginate(t));
 }
 async function absences(month=thisMonth()){
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
@@ -444,9 +446,10 @@ async function absences(month=thisMonth()){
   +card('حساب الغياب من تقرير البصمة (Excel)','<p>ارفعي تقرير البصمة (xlsx أو xls أو csv) والبرنامج يحسب الغياب الصباحي والنبطشيات من جدول كل طالب. هتشوفي النتيجة وتراجعيها قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls,.csv"><div id="fpbox"></div>')
   +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label><label class="noprint">بحث بالاسم أو رقم البصمة<input id="aq" placeholder="اسم أو بصمة"></label><div id="abtbl">`+table(['الطالب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await absences(month)},'d')]))+'</div>'+exportBar()));
   $('mo').onchange=e=>absences(e.target.value);
+  document.querySelectorAll('#abtbl table').forEach(t=>paginate(t));
   // search by name or fingerprint: filters the absence report rows, and the student list in the register form
   const keys=a.map(x=>{const s=S.find(s=>s.id===x.sid);return((s?.name||'')+' '+(s?.fp||'')).toLowerCase()});
-  $('aq').oninput=()=>{const q=digits($('aq').value).toLowerCase();let n=0;document.querySelectorAll('#abtbl tbody tr').forEach((tr,i)=>{const show=!q||(keys[i]||'').includes(q);tr.style.display=show?'':'none';const c=tr.querySelector('td.sn');if(c&&show)c.textContent=++n})};
+  $('aq').oninput=()=>{const q=digits($('aq').value).toLowerCase();let n=0;document.querySelectorAll('#abtbl tbody tr').forEach((tr,i)=>{const show=!q||(keys[i]||'').includes(q);tr.style.display=show?'':'none';const c=tr.querySelector('td.sn');if(c&&show)c.textContent=++n});document.querySelectorAll('#abtbl table').forEach(t=>t._pg&&t._pg())};
   $('asq').oninput=()=>{const q=digits($('asq').value).toLowerCase();$('as').innerHTML=opts(active().filter(s=>!q||(s.name+' '+s.fp).toLowerCase().includes(q)).map(s=>[s.id,s.name+' - '+s.fp]),'')};
   $('fpf').onchange=e=>{const f=e.target.files[0];if(f)fpStart(f)};
 }
@@ -502,7 +505,7 @@ async function fpStart(file){
       +`<h3>في البرنامج وغير موجودين في الملف (${missing.length})</h3>`+(missing.length?table(['الاسم','البصمة','الجامعة','الموبايل'],missing.sort(by).map(s=>[esc(s.name),esc(s.fp),esc(s.uni),esc(s.phone)])):'<p>كل الطلبة النشطين موجودين في الملف ✓</p>')
       +`<h3>في الملف وغير موجودين في البرنامج (${unknown.length})</h3>`+(unknown.length?table(['رقم البصمة','الاسم في الملف'],unknown.map(([k,n])=>[esc(k),esc(n||'—')])):'<p>كل الأرقام في الملف ليها طالب في البرنامج ✓</p>')
       +(other.length?`<h3>في الملف وفي البرنامج لكن حالتهم مش نشط (${other.length})</h3>`+table(['الاسم','البصمة','الحالة'],other.map(([k])=>byFp.get(k)).sort(by).map(s=>[esc(s.name),esc(s.fp),stName(s)])):'')
-      +(noFp.length?`<h3>طلبة نشطين من غير رقم بصمة (${noFp.length})</h3>`+table(['الاسم','الجامعة'],noFp.sort(by).map(s=>[esc(s.name),esc(s.uni)])):'')};
+      +(noFp.length?`<h3>طلبة نشطين من غير رقم بصمة (${noFp.length})</h3>`+table(['الاسم','الجامعة'],noFp.sort(by).map(s=>[esc(s.name),esc(s.uni)])):'');document.querySelectorAll('#fpmatch table').forEach(t=>paginate(t))};
   const compute=async()=>{
     const idc=$('fc_id').value,dtc=$('fc_dt').value;
     if(idc===''||dtc==='')return alert('اختاري عمود رقم البصمة وعمود التاريخ.');
@@ -561,7 +564,7 @@ async function fpStart(file){
     $('fpout').innerHTML=`<p>الفترة: ${dmy(from)} ← ${dmy(to)} · بصمات مقروءة: ${n} · طلبة محسوبين: ${sids.size}</p>`+warns
       +(result.length?'<h3>ملخص</h3>'+table(['الطالب','غياب صباحي','غياب نبطشيات'],Object.values(sum).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>[esc(x.name),x.am,x.duty]))
         +'<h3>التفاصيل (شيلي العلامة من أي يوم مش غياب)</h3>'+table(['✓','الطالب','التاريخ','النوع'],result.map((r,i)=>[`<input type="checkbox" class="fck" data-i="${i}" checked>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي'])):'<p>مفيش غياب في الفترة دي ✓</p>')
-      +(sids.size?`<label><input type="checkbox" id="fc_sync" checked> حدّثي جدول الغياب الشهري بالنتيجة (بيستبدل أرقام الشهور دي للطلبة المحسوبين)</label>`+btn('حفظ الغياب',save,'p'):'')};
+      +(sids.size?`<label><input type="checkbox" id="fc_sync" checked> حدّثي جدول الغياب الشهري بالنتيجة (بيستبدل أرقام الشهور دي للطلبة المحسوبين)</label>`+btn('حفظ الغياب',save,'p'):'');document.querySelectorAll('#fpout table').forEach(t=>paginate(t))};
   box.innerHTML=`<p>الملف فيه ${rows.length} صف. اختاري الأعمدة (اخترتها تلقائي لو قدرت):</p>
     <div class="row"><label>رقم البصمة<select id="fc_id">${opts(o,gs(idGuess))}</select></label><label>الاسم (لو موجود في الملف)<select id="fc_nm">${opts(o,gs(nmGuess))}</select></label><label>التاريخ (أو التاريخ والوقت)<select id="fc_dt">${opts(o,gs(dtGuess))}</select></label><label>وقت (لو منفصل)<select id="fc_t1">${opts(o,'')}</select></label><label>وقت تاني (مثلًا الانصراف)<select id="fc_t2">${opts(o,'')}</select></label></div>
     <div class="row"><label>من تاريخ (اختياري)<input type="date" id="fc_from"></label><label>إلى تاريخ (اختياري)<input type="date" id="fc_to"></label><label>استبعاد يوم (إجازة رسمية)<input type="date" id="fc_ex"></label>${btn('استبعاد',()=>{const v=$('fc_ex').value;if(v&&!ex.includes(v)){ex.push(v);exBox()}})}</div>
@@ -609,6 +612,19 @@ function absRot(students,month,monthly,daily){
       out.push({s,type:'روتيشن',label:r.name+' ('+dmy(r.start)+' ← '+dmy(r.end)+')',rname:r.name,am,duty,limit,n,over:am+duty>limit,excess:Math.max(0,am+duty-limit)})}}
   return out}
 const absOver=(students,month,monthly,daily)=>absRot(students,month,monthly,daily).filter(o=>o.over);
+// show only 10 rows of a table at a time with previous/next buttons; the other rows stay in the page (hidden by a class) so Excel export and printing still get all rows
+// rows hidden by a search filter (style.display none) are skipped; call table._pg() after changing the filter
+function paginate(tbl,size=10){
+  const body=tbl.tBodies[0];if(!body)return;const trs=[...body.rows];if(trs.length<=size)return;
+  if(!document.getElementById('pgstyle'))document.head.insertAdjacentHTML('beforeend','<style id="pgstyle">.pgh{display:none!important}@media print{.pgh{display:table-row!important}}</style>');
+  let p=0;const bar=document.createElement('div'),info=document.createElement('b'),prev=document.createElement('button'),next=document.createElement('button');
+  bar.className='row noprint';prev.textContent='السابق';next.textContent='التالي';bar.append(prev,info,next);
+  const show=()=>{const vis=trs.filter(tr=>tr.style.display!=='none'),pages=Math.max(1,Math.ceil(vis.length/size));if(p>=pages)p=pages-1;
+    trs.forEach(tr=>tr.classList.remove('pgh'));vis.forEach((tr,i)=>tr.classList.toggle('pgh',Math.floor(i/size)!==p));
+    bar.style.display=pages<2?'none':'';info.textContent=' صفحة '+(p+1)+' من '+pages+' ('+vis.length+' صف) ';prev.disabled=p===0;next.disabled=p>=pages-1};
+  prev.onclick=()=>{if(p>0){p--;show()}};next.onclick=()=>{p++;show()};
+  tbl._pg=()=>{p=0;show()};
+  (tbl.closest('.tw')||tbl).after(bar);show()}
 async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
   const inUni=s=>!uni||s?.uni===uni;
   const duties=(kind==='duty'||kind==='dutyst')?await all(db.collection('duties').where('month','==',month)):[];
@@ -634,6 +650,7 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))&&(d.duties||[]).length).map(d=>({st:S.find(s=>s.id===d.sid),d})).sort((a,b)=>(a.st?.name||'').localeCompare(b.st?.name||'','ar'))
       .map(({st,d})=>[esc(st?.name||''),GN[d.group]||'—',d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>dmy(x.date)+' ('+(x.type==='mid'?'ميد':'مبيت')+')').join(' · ')])}
   page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات الطلاب (المجموعة والتواريخ)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
+  document.querySelectorAll('#m table').forEach(t=>paginate(t));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 /* ---------- accounts and import ---------- */
@@ -686,7 +703,7 @@ function accounts(){
   +card('حسابات الطلبة',`<p>من غير حساب: ${need().length} · من غير رقم بصمة: ${active().filter(s=>!s.fp).length}</p>${btn('إنشاء الحسابات',async()=>{
     const made=[];let err='';
     try{for(const s of need()){if(S.some(x=>x!==s&&x.loginFp===s.fp))continue;const p=await makeAccount(s);made.push([esc(s.name),esc(s.fp),p])}}catch(x){err=x.code||x.message}
-    $('out').innerHTML=(err?`<p class="warn">وقف بسبب: ${esc(err)}. اطبع اللي اتعمل، وكمل بعد ساعة.</p>`:'')+'<p>تم إنشاء '+made.length+' حساب. اليوزر هو رقم البصمة.</p>'+table(['الاسم','البصمة','كلمة السر الافتراضية'],made)+exportBar()},'p')} ${btn('إغلاق حسابات غير النشطين',async()=>{
+    $('out').innerHTML=(err?`<p class="warn">وقف بسبب: ${esc(err)}. اطبع اللي اتعمل، وكمل بعد ساعة.</p>`:'')+'<p>تم إنشاء '+made.length+' حساب. اليوزر هو رقم البصمة.</p>'+table(['الاسم','البصمة','كلمة السر الافتراضية'],made)+exportBar();document.querySelectorAll('#out table').forEach(t=>paginate(t))},'p')} ${btn('إغلاق حسابات غير النشطين',async()=>{
     const list=S.filter(s=>stOf(s)!=='active'&&!s.suspended);
     if(!list.length)return alert('كل الطلبة غير النشطين حساباتهم مقفولة بالفعل ✓');
     if(!confirm('إغلاق حسابات '+list.length+' طالب غير نشط (منتدب أو منقطع أو تم الإخلاء)؟'))return;
