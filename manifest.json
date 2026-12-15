@@ -1,0 +1,15 @@
+{
+  "name": "برنامج أطباء الامتياز",
+  "short_name": "الامتياز",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14262b",
+  "theme_color": "#14262b",
+  "icons": [
+    { "src": "icon-192.jpg", "sizes": "192x192", "type": "image/jpeg", "purpose": "any maskable" },
+    { "src": "icon-512.jpg", "sizes": "512x512", "type": "image/jpeg", "purpose": "any maskable" }
+  ]
+}
