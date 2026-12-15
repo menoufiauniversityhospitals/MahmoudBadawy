@@ -227,7 +227,7 @@ async function studentStart(sid){
   if(!s.mail)return mailView(s,sid);
   // coordinator doctors per rotation (set by the admin)
   let CO={};try{CO=(await one('meta','coordinators'))?.map||{}}catch(x){console.error(x)}
-  const coT=n=>(CO[n]||[]).filter(Boolean).map(n=>esc(/^د\s*[\/.]/.test(n)?n:'د/ '+n)).join(' ، ');
+  const coT=n=>(CO[fixRot(n)]||CO[n]||[]).filter(Boolean).map(n=>esc(/^د\s*[\/.]/.test(n)?n:'د/ '+n)).join(' ، ');
   let warned=false;
   const go=async tab=>{
     shell(s.name,[['home','الرئيسية'],['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
@@ -390,7 +390,7 @@ async function applications(){
   document.querySelectorAll('#m table').forEach(t=>paginate(t))}
 // admin page: up to 3 coordinator doctors per rotation, shown to students next to the rotation name
 async function coordinators(){
-  const map=(await one('meta','coordinators'))?.map||{},names=[...new Set([...ROTS,...L.rots])].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ar'));
+  const map=(await one('meta','coordinators'))?.map||{},names=[...new Set([...ROTS,...L.rots].filter(Boolean).map(fixRot))].sort((a,b)=>a.localeCompare(b,'ar'));
   page('coord',()=>card('منسقي الروتيشنات','<p>اكتب أسماء الأطباء المنسقين لكل روتيشن (لحد 3). بتظهر للطلبة جنب اسم الروتيشن.</p>'+tableNS(['الروتيشن','منسق 1','منسق 2','منسق 3'],names.map((n,i)=>[esc(n),...[0,1,2].map(k=>`<input class="co" data-i="${i}" data-k="${k}" value="${esc((map[n]||[])[k]||'')}">`)]))+btn('حفظ',async()=>{
     const out={};names.forEach((n,i)=>{const v=[0,1,2].map(k=>document.querySelector('.co[data-i="'+i+'"][data-k="'+k+'"]').value.trim());if(v.some(Boolean))out[n]=v});
     await db.collection('meta').doc('coordinators').set({map:out});alert('تم الحفظ ✓')},'p')))}
