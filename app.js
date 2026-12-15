@@ -385,10 +385,14 @@ function requests(){
 }
 async function absences(month=thisMonth()){
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
-  page('abs',()=>card('تسجيل غياب',`<div class="row"><label>الطالب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;await db.collection('absences').doc(s.id+'_'+date+'_'+kind).set({sid:s.id,date,kind});await absences(date.slice(0,7))},'p')}</div>`)
+  page('abs',()=>card('تسجيل غياب',`<div class="row"><label>بحث بالاسم أو البصمة<input id="asq" placeholder="اسم أو بصمة"></label><label>الطالب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;await db.collection('absences').doc(s.id+'_'+date+'_'+kind).set({sid:s.id,date,kind});await absences(date.slice(0,7))},'p')}</div>`)
   +card('حساب الغياب من تقرير البصمة (Excel)','<p>ارفعي تقرير البصمة (xlsx أو xls أو csv) والبرنامج يحسب الغياب الصباحي والنبطشيات من جدول كل طالب. هتشوفي النتيجة وتراجعيها قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls,.csv"><div id="fpbox"></div>')
-  +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label>`+table(['الطالب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await absences(month)},'d')]))+exportBar()));
+  +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label><label class="noprint">بحث بالاسم أو رقم البصمة<input id="aq" placeholder="اسم أو بصمة"></label><div id="abtbl">`+table(['الطالب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await absences(month)},'d')]))+'</div>'+exportBar()));
   $('mo').onchange=e=>absences(e.target.value);
+  // search by name or fingerprint: filters the absence report rows, and the student list in the register form
+  const keys=a.map(x=>{const s=S.find(s=>s.id===x.sid);return((s?.name||'')+' '+(s?.fp||'')).toLowerCase()});
+  $('aq').oninput=()=>{const q=digits($('aq').value).toLowerCase();document.querySelectorAll('#abtbl tbody tr').forEach((tr,i)=>tr.style.display=!q||(keys[i]||'').includes(q)?'':'none')};
+  $('asq').oninput=()=>{const q=digits($('asq').value).toLowerCase();$('as').innerHTML=opts(active().filter(s=>!q||(s.name+' '+s.fp).toLowerCase().includes(q)).map(s=>[s.id,s.name+' - '+s.fp]),'')};
   $('fpf').onchange=e=>{const f=e.target.files[0];if(f)fpStart(f)};
 }
 /* ---------- fingerprint report -> absences ---------- */
@@ -493,7 +497,7 @@ async function fpStart(file){
 }
 function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>print())}${btn('تصدير Excel',()=>{
   const q=v=>{v=v.trim();if(/^0\d+$/.test(v))return'="'+v+'"';if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
-  const rows=[...document.querySelectorAll('#m table tr')].map(tr=>[...tr.cells].filter(c=>!c.querySelector('button')).map(c=>q(c.textContent)).join(','));
+  const rows=[...document.querySelectorAll('#m table tr')].filter(tr=>tr.style.display!=='none').map(tr=>[...tr.cells].filter(c=>!c.querySelector('button')).map(c=>q(c.textContent)).join(','));
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+rows.join('\r\n')],{type:'text/csv'}));a.download='export-'+today()+'.csv';a.click()})}</div>`}
 // absence limit per rotation: 2 days a month, so a 2-month rotation allows 4 days and a 3-month rotation 6. Count = morning + duty absences.
 const ABS_PER_MONTH=2;
