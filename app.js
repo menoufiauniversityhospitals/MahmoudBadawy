@@ -328,11 +328,17 @@ const CERT_CSS=`#certov{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100
 @media print{body>*:not(#certov){display:none!important}html,body{margin:0!important;padding:0!important;background:#fff!important}#certov{position:static!important;background:#fff!important;padding:0!important;overflow:visible!important}#certov .bar{display:none!important}#certwrap{width:794px!important;height:auto!important;margin:0!important}#certsheet{transform:none!important;position:static!important;min-height:0!important}}`;
 const ARD=v=>String(v==null?'':v).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
 const cdate=v=>v?ARD(String(v).replace(/-/g,'/')):'';      // 2025-11-01 -> ٢٠٢٥/١١/٠١ (year/month/day, as on the form)
+// this form is only for graduates of universities in Russia, Ukraine, Kyrgyzstan and Georgia (matched on the university name, spelling variants included)
+const normAr=v=>String(v||'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/ـ/g,'');
+const CERT_RE=[[/روسي/,'روسيا'],[/اوكران/,'أوكرانيا'],[/قيرغ|قرغ|كيرغ|كرغ/,'قيرغيزستان'],[/جورجي/,'جورجيا']];
+const certCountry=s=>{const u=normAr(s.uni);const m=CERT_RE.find(([re])=>re.test(u));return m?m[1]:''};
+const certUni=s=>!!certCountry(s);
 const nD=v=>v?`<span class="n">${cdate(v)}</span>`:'',nN=v=>v?`<span class="n">${ARD(esc(v))}</span>`:'';
 const SIGN0=[{t:'شئون الأطباء',n:'أ/ محمود بدوي'},{t:'مدير الإدارة',n:'أ/ سماح قدري'},{t:'مدير عام الخدمات الطبية',n:'أ.د/ فؤاد زناتي'},{t:'المدير التنفيذي',n:'أ.د/ محمد صبري'}];
 async function certificate(s){
+  if(!certUni(s))return alert('نموذج الشهادة ده مخصص لطلاب جامعات روسيا وأوكرانيا وقيرغيزستان وجورجيا فقط.');
   const[sg,last]=await Promise.all([one('meta','certSign'),one('meta','certLast')]);
-  const c={gender:'m',birth:'',place:'',country:'',uniEn:'',eqDate:last?.eqDate||'',decNo:last?.decNo||'',decDate:last?.decDate||'',vNo:'',vDate:''};
+  const c={gender:'m',birth:'',place:'',country:certCountry(s),uniEn:'',eqDate:last?.eqDate||'',decNo:last?.decNo||'',decDate:last?.decDate||'',vNo:'',vDate:''};
   Object.entries(s.cert||{}).forEach(([k,v])=>{if(v)c[k]=v});
   const SG=sg?.list?.length?sg.list:SIGN0,t0=today(),done=!!s.end&&s.end<t0;
   const rots=(s.rotations||[]).filter(r=>r.name).slice().sort((a,b)=>(a.start||'').localeCompare(b.start||''));
@@ -363,7 +369,7 @@ async function certificate(s){
 <span class="tl"><label><input type="checkbox" id="cfr"> الشعار والإطار</label></span><span class="tl">مسافة أعلى الصفحة (سم) <input type="number" id="ctop" min="0" max="12" step="0.5"></span>
 <details class="pn" open><summary>بيانات الشهادة (بتتحفظ للطالب)</summary><div class="g">
 <label>النوع<select id="cf_gender"><option value="m">ذكر</option><option value="f">أنثى</option></select></label>
-${F('birth','تاريخ الميلاد','date')}${F('place','جهة الميلاد')}${F('country','الدولة','text','list="cfco"')}<datalist id="cfco"><option value="روسيا"><option value="أوكرانيا"><option value="قيرغيزستان"></datalist>
+${F('birth','تاريخ الميلاد','date')}${F('place','جهة الميلاد')}${F('country','الدولة','text','list="cfco"')}<datalist id="cfco"><option value="روسيا"><option value="أوكرانيا"><option value="قيرغيزستان"><option value="جورجيا"></datalist>
 ${F('uniEn','اسم الجامعة بالإنجليزي مع الدولة','text','dir="ltr" placeholder="Tyumen State Medical University – Russian Federation"')}
 ${F('eqDate','تاريخ جلسة لجنة المعادلات','date')}${F('decNo','رقم قرار المجلس الأعلى')}${F('decDate','تاريخ القرار','date')}${F('vNo','رقم قسيمة السداد')}${F('vDate','تاريخ القسيمة','date')}
 </div><button id="csv">حفظ بيانات الشهادة</button><button class="x" id="csg">حفظ أسماء التوقيعات كإعداد دائم</button></details>
@@ -403,7 +409,7 @@ function students(mode){
   const draw=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value;
     if(mode!=='ended'&&!q&&!ev&&!u){$('lst').innerHTML='<p>اكتب اسم أو رقم بصمة أو موبايل، أو اختار جامعة أو حالة عشان تظهر الأسماء.</p>';return}
     const list=getList();
-    $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],list.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),esc(s.fp),esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))+' '+btn('شهادة',()=>certificate(s))]))+exportBar()};
+    $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],list.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),esc(s.fp),esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))+(certUni(s)?' '+btn('شهادة',()=>certificate(s)):'')]))+exportBar()};
   $('q').oninput=draw;$('ev').onchange=$('su').onchange=draw;draw();
 }
 async function edit(student){
@@ -504,7 +510,7 @@ async function edit(student){
         ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>تقدر تعدل الشهر ورقم الوصل والتاريخ والمبلغ مباشرة في الجدول. لو الوصل بيغطي أكتر من شهر، تغيير رقمه أو تاريخه في شهر بيتغير في باقي شهوره. لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري بيتسجل تلقائيًا على شهور متتالية. ولو اخترت "أمر دفع" بيتسجل على فترة التدريب كلها بمبلغها كامل. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
-    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
+    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
     // start date / duration -> end date automatically; for a NEW student the rotations are laid out automatically too (editable afterwards)
     [['f_start',1],['f_dur',1],['f_sys',0],['f_year',0],['first',0]].forEach(([id,syncEnd])=>{const el=$(id);if(el)el.onchange=()=>{
       if($('first'))firstRot=$('first').value;if(id==='f_sys'||id==='f_year')firstRot='';
@@ -730,11 +736,14 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     const allOver=absOver(sts,month,mon,day).sort((a,b)=>b.excess-a.excess),out=allOver.filter(o=>exc==='1'?o.excess===1:exc==='2'?o.excess===2:exc==='3'?o.excess>=3:true),cn=f=>allOver.filter(f).length;
     rows=out.map(o=>[esc(o.s.name),esc(o.s.uni),esc(o.s.phone),stName(o.s),esc(o.label),o.am,o.duty,'<b class="warn">'+(o.am+o.duty)+'</b>',o.limit+(o.n?' ('+o.n+' شهور)':''),'<b class="warn">+'+o.excess+'</b>',btn('فتح',()=>edit(o.s))]);
     foot='<b>إجمالي المتجاوزين: '+allOver.length+' · تجاوز يوم: '+cn(o=>o.excess===1)+' · تجاوز يومين: '+cn(o=>o.excess===2)+' · تجاوز 3 أيام فأكثر: '+cn(o=>o.excess>=3)+'</b><p>الحد المسموح: 4 أيام في روتيشن الشهرين و6 أيام في روتيشن الـ3 شهور (يومان في الشهر). العدد = غياب صباحي + نبطشيات. الشهري لو اتكتب بيتاخد، وإلا بيتحسب من الغياب اليومي. الروتيشن محسوب من أوله لحد آخر الشهر المختار.</p>'}
-  if(kind==='duty'){head=['التاريخ','النوع','الاسم','الروتيشن'];rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))).flatMap(d=>d.duties.map(x=>{const st=S.find(s=>s.id===d.sid);return[x.date,x.type==='mid'?'ميد':'مبيت',st?.name||'',rotAt(st?.rotations,x.date)]})).sort().map(([a,b,c,r])=>[dmy(a),b,esc(c),esc(r)])}
+  if(kind==='duty'){head=['التاريخ','النوع','الاسم','رقم البصمة','الروتيشن'];rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))).flatMap(d=>d.duties.map(x=>{const st=S.find(s=>s.id===d.sid);return[x.date,x.type==='mid'?'ميد':'مبيت',st?.name||'',rotAt(st?.rotations,x.date),st?.fp||'']})).sort().map(([a,b,c,r,f])=>[dmy(a),b,esc(c),esc(f),esc(r)])}
   // per-student duty sheet: serial (auto, first column) / student / morning group / duty dates of the chosen month
-  if(kind==='dutyst'){head=['اسم الطالب','مجموعة الصباحي','تواريخ النبطشيات'];const GN={sat:'السبت والأحد والاثنين',tue:'الثلاثاء والأربعاء والخميس'};
-    rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))&&(d.duties||[]).length).map(d=>({st:S.find(s=>s.id===d.sid),d})).sort((a,b)=>(a.st?.name||'').localeCompare(b.st?.name||'','ar'))
-      .map(({st,d})=>[esc(st?.name||''),GN[d.group]||'—',d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(x=>dmy(x.date)+' ('+(x.type==='mid'?'ميد':'مبيت')+')').join(' · ')])}
+  if(kind==='dutyst'){const GN={sat:'السبت والأحد والاثنين',tue:'الثلاثاء والأربعاء والخميس'};
+    const recs=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))&&(d.duties||[]).length).map(d=>({st:S.find(s=>s.id===d.sid),d})).sort((a,b)=>(a.st?.name||'').localeCompare(b.st?.name||'','ar'));
+    const nm=Math.max(1,...recs.map(r=>r.d.duties.length));   // one column per duty (normally 4)
+    head=['اسم الطالب','رقم البصمة','مجموعة الصباحي',...Array.from({length:nm},(_,i)=>'نبطشية '+(i+1))];
+    rows=recs.map(({st,d})=>{const ds=d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date));
+      return[esc(st?.name||''),esc(st?.fp||''),GN[d.group]||'—',...Array.from({length:nm},(_,i)=>ds[i]?dmy(ds[i].date)+' ('+(ds[i].type==='mid'?'ميد':'مبيت')+')':'')]})}
   page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات الطلاب (المجموعة والتواريخ)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
