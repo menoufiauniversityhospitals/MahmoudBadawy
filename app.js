@@ -10,6 +10,7 @@ const auth2=firebase.initializeApp(CFG,'second').auth();
 const $=id=>document.getElementById(id);
 document.body.insertAdjacentHTML('afterbegin','<div style="background:#fff3cd;color:#14262b;text-align:center;padding:7px 10px;font-weight:bold;border-bottom:1px solid #e0c36a">مسئول أطباء الامتياز: أ/ محمود بدوى <a href="tel:01094472049" dir="ltr">01094472049</a></div>');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const isMail=v=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v||'').trim());
 const digits=s=>String(s??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
 // receipt numbers compared without spaces, case, or leading zeros
 const norm=v=>digits(v).replace(/\s+/g,'').toLowerCase().replace(/^0+(?=.)/,'');
@@ -43,7 +44,7 @@ const opts=(list,sel)=>list.map(x=>{const[v,l]=Array.isArray(x)?x:[x,x];return`<
 const table=(head,rows,o)=>{const sn=!(o&&o.noSerial);return rows.length?`<div class="tw"><table><thead><tr>${sn?'<th>م</th>':''}${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr>${sn?`<td class="sn" style="width:1%;white-space:nowrap;text-align:center">${i+1}</td>`:''}${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<p>لا توجد بيانات.</p>'};
 const tableNS=(h,r)=>table(h,r,{noSerial:true});
 // buttons are wired by name so no user data ever goes into an onclick string
-let acts={};
+let acts={},REGN=0,RG={key:'',pick:[],first:''};   // REGN = pending self-registrations (shown on the admin tab)
 const btn=(label,fn,cls='')=>{const k='a'+Object.keys(acts).length;acts[k]=fn;return`<button class="${cls}" data-a="${k}">${label}</button>`};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;const label=b.textContent;b.textContent='جاري التنفيذ…';try{await acts[b.dataset.a]()}catch(x){console.error(x);alert('حصل خطأ: '+(x.code||x.message))}b.disabled=false;b.textContent=label});
 
@@ -54,7 +55,63 @@ function loginView(msg=''){
   $('app').innerHTML=`<header><b>برنامج أطباء الامتياز</b></header><div style="max-width:360px;margin:30px auto;padding:10px"><div class="c">
   <label>رقم البصمة (الأدمن يكتب الإيميل)<input id="u" autocomplete="username"></label>
   <label>كلمة السر<input id="pw" type="password" autocomplete="current-password"></label>
-  ${btn('دخول',login,'p')}<div class="warn">${esc(msg)}</div></div></div>`;
+  ${btn('دخول',login,'p')}<div class="warn">${esc(msg)}</div></div>
+  <div class="c" style="margin-top:12px"><p>طبيب جديد ومعندكش حساب؟</p>${btn('تسجيل طبيب جديد',()=>regView())}</div></div>`;
+}
+/* ---------- new doctor self-registration (public form) ---------- */
+// rotation length in months: old system 2; new system year 1 = 3, year 2 = 2 (الخاصات 4) — same rule the admin form uses
+const rotLen=(sys,yr,n)=>sys==='old'?2:yr===2?(n==='الخاصات'?4:2):3;
+function regView(){
+  acts={};document.body.className='';RG={key:'',pick:[],first:''};
+  $('app').innerHTML=`<header><b>تسجيل طبيب جديد</b></header><div style="max-width:440px;margin:20px auto;padding:10px"><div class="c">
+  <p>سجّل بياناتك الأول، والإدارة هتراجعها وتتواصل معاك. كل الخانات إجبارية.</p>
+  <label>الاسم رباعي<input id="r_name" autocomplete="name" maxlength="100"></label>
+  <label>رقم الموبايل<input id="r_phone" type="tel" inputmode="tel" maxlength="15"></label>
+  <label>الإيميل<input id="r_mail" type="email" inputmode="email" dir="ltr" maxlength="100" autocomplete="email"></label>
+  <label>العنوان<input id="r_address" maxlength="300"></label>
+  <label>اسم الجامعة<select id="r_uni">${opts([['','— اختار —'],...UNIS,['__other','أخرى (اكتب اسمها)']],'')}</select></label>
+  <label id="r_unoW" style="display:none">اكتب اسم الجامعة<input id="r_uniO" maxlength="100"></label>
+  <label>النظام<select id="r_sys">${opts([['old','قديم'],['new','جديد']],'old')}</select></label>
+  <label id="r_yrW" style="display:none">السنة<select id="r_year">${opts([['1','الأولى'],['2','الثانية']],'1')}</select></label>
+  <label>مدة التدريب (بالشهور)<select id="r_months">${opts(Array.from({length:12},(_,i)=>[String(12-i),(12-i)+' شهر']),'12')}</select></label>
+  <label>بداية تدريب الامتياز<input id="r_start" type="date"></label>
+  <p id="r_end" class="warn"></p>
+  <div id="r_dyn"></div>
+  ${btn('إرسال',regSubmit,'p')}${btn('رجوع',()=>loginView())}<div class="warn" id="r_msg"></div></div></div>`;
+  ['r_uni','r_sys','r_year','r_months','r_start'].forEach(id=>$(id).onchange=regDyn);regDyn();
+}
+// re-draws the parts that depend on system / year / duration / start date
+function regDyn(){
+  const sys=$('r_sys').value,yr=sys==='new'?+$('r_year').value:1,mo=+$('r_months').value,st=$('r_start').value,list=sys==='old'?OLD:yr===2?Y2:Y1;
+  $('r_yrW').style.display=sys==='new'?'':'none';$('r_unoW').style.display=$('r_uni').value==='__other'?'':'none';
+  $('r_end').textContent=st?'نهاية التدريب (بتتحسب لوحدها): '+dmy(endOf(st,mo)):'';
+  if(RG.key!==sys+yr){RG.key=sys+yr;RG.pick=[];RG.first=''}
+  const lens=[...new Set(list.map(n=>rotLen(sys,yr,n)))].join(' / ');
+  if(mo>=12){
+    $('r_dyn').innerHTML=`<label>أول روتيشن<select id="r_first">${opts(list,RG.first||list[0])}</select></label><p>باقي الروتيشنات بتتوزع لوحدها بعد كده (مدة كل روتيشن ${lens} شهر حسب النظام).</p>`;
+    RG.first=$('r_first').value;$('r_first').onchange=()=>{RG.first=$('r_first').value};
+  }else{
+    $('r_dyn').innerHTML=`<p>اختار الدورات اللي هتتدربها (مدة كل دورة ${lens} شهر حسب النظام)، وهتتحسب مدتها لوحدها:</p>`
+      +list.map(n=>`<label style="flex-direction:row;display:flex;align-items:center;gap:8px"><input type="checkbox" style="width:auto" data-n="${esc(n)}" ${RG.pick.includes(n)?'checked':''}> ${esc(n)} (${rotLen(sys,yr,n)} شهر)</label>`).join('')+'<p id="r_sum"></p>';
+    const sum=()=>{const t=RG.pick.reduce((a,n)=>a+rotLen(sys,yr,n),0);$('r_sum').innerHTML=(RG.pick.length?'الترتيب: '+RG.pick.map(esc).join(' ← ')+'<br>':'')+'المختار: '+t+' شهر من '+mo+(t>=mo?' ✓':' <span class="warn">اختار دورات كمان</span>')};
+    $('r_dyn').querySelectorAll('input[type=checkbox]').forEach(c=>c.onchange=()=>{const n=c.dataset.n;RG.pick=c.checked?[...RG.pick,n]:RG.pick.filter(x=>x!==n);sum()});sum();
+  }
+}
+async function regSubmit(){
+  const v=id=>$(id).value.trim(),m=t=>{$('r_msg').textContent=t};
+  const sys=$('r_sys').value,yr=sys==='new'?+$('r_year').value:1,mo=+$('r_months').value,list=sys==='old'?OLD:yr===2?Y2:Y1;
+  const uni=$('r_uni').value==='__other'?v('r_uniO'):$('r_uni').value;
+  const d={name:v('r_name').replace(/\s+/g,' '),phone:digits(v('r_phone')),mail:v('r_mail').toLowerCase(),address:v('r_address'),uni,system:sys,year:yr,months:mo,start:$('r_start').value,first:mo>=12?(RG.first||list[0]):'',rots:mo>=12?[]:RG.pick.slice()};
+  if(d.name.split(' ').length<3)return m('اكتب الاسم رباعي.');
+  if(!/^[0-9]{10,15}$/.test(d.phone))return m('رقم الموبايل غير صحيح (أرقام فقط).');
+  if(!isMail(d.mail))return m('اكتب الإيميل بشكل صحيح (إجباري).');
+  if(!d.address)return m('اكتب العنوان.');
+  if(!d.uni)return m('اختار الجامعة (أو اكتب اسمها).');
+  if(!d.start)return m('حدد بداية تدريب الامتياز.');
+  if(mo<12&&RG.pick.reduce((a,n)=>a+rotLen(sys,yr,n),0)<mo)return m('الدورات اللي اخترتها مش كفاية لمدة التدريب. اختار دورات كمان.');
+  try{await db.collection('registrations').doc('p'+d.phone).set({...d,created:firebase.firestore.FieldValue.serverTimestamp()})}
+  catch(x){return m(x.code==='permission-denied'?'رقم الموبايل ده مسجل قبل كده، أو التسجيل مقفول حاليًا. كلم الإدارة.':'حصلت مشكلة في الاتصال، جرب تاني.')}
+  $('app').innerHTML=`<header><b>تسجيل طبيب جديد</b></header><div style="max-width:440px;margin:20px auto;padding:10px"><div class="c"><h2>تم التسجيل ✓</h2><p>اتسجلت بياناتك. الإدارة هتراجعها وتتواصل معاك على رقم ${esc(d.phone)}.</p>${btn('رجوع',()=>loginView())}</div></div>`;
 }
 async function login(){
   let u=digits($('u').value),pw=$('pw').value;
@@ -149,9 +206,16 @@ function adminDutyForm(sid,month,cur,rots){
   draw();
 }
 /* ---------- student ---------- */
+function mailGate(s,sid){
+  acts={};
+  $('app').innerHTML=`<header><b>سجّل الإيميل بتاعك</b></header><div class="c" style="max-width:360px;margin:30px auto"><p>لازم تسجّل إيميلك الأول عشان تكمل.</p><label>الإيميل<input id="ml" type="email" inputmode="email" dir="ltr" maxlength="100" autocomplete="email"></label>
+  ${btn('حفظ',async()=>{const ml=$('ml').value.trim().toLowerCase();if(!isMail(ml))return alert('اكتب إيميل صحيح.');
+    await db.collection('students').doc(sid).update({phone:s.phone||'',extraPhones:s.extraPhones||[],address:s.address||'',mail:ml});await studentStart(sid)},'p')}${btn('خروج',()=>auth.signOut())}</div>`;
+}
 async function studentStart(sid){
   const s=await one('students',sid);
   if(!s)return loginView('لا توجد بيانات لهذا الحساب.');
+  if(!isMail(s.mail))return mailGate(s,sid);   // every student must have an e-mail before using the app
   let warned=false;
   const go=async tab=>{
     shell(s.name,[['home','الرئيسية'],['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
@@ -201,10 +265,10 @@ async function studentStart(sid){
       const ms=monthsSoFar(s),sum=k=>ms.reduce((t,mm)=>t+(+mo[mm]?.[k]||0),0);
       m.innerHTML=card('الغياب الشهري',tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],[...ms.map(mm=>[mm,mo[mm]?mo[mm].am:'—',mo[mm]?mo[mm].duty:'—']),['<b>الإجمالي</b>','<b>'+sum('am')+'</b>','<b>'+sum('duty')+'</b>']]))
         +(a.length?card('تفاصيل الغياب',table(['التاريخ','النوع'],a.sort((x,y)=>y.date.localeCompare(x.date)).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي']))):'')}
-    if(tab==='me')m.innerHTML=card('بياناتي',tableNS(['البيان','التفاصيل'],[['الاسم',s.name],['رقم البصمة',s.fp],['الجامعة',s.uni],['بداية التدريب',dmy(s.start)],['نهاية التدريب',dmy(s.end)]].map(([a,b])=>[a,esc(b)])))+card('الموبايل والعنوان',
-      `${[s.phone||'',...(s.extraPhones||[]),''].slice(0,5).map((v,i)=>`<label>${i?'موبايل إضافي':'الموبايل الأساسي'}<input class="ph" type="tel" value="${esc(v)}"></label>`).join('')}<label>العنوان<textarea id="adr" maxlength="300">${esc(s.address||'')}</textarea></label>
+    if(tab==='me')m.innerHTML=card('بياناتي',tableNS(['البيان','التفاصيل'],[['الاسم',s.name],['رقم البصمة',s.fp],['الإيميل',s.mail],['الجامعة',s.uni],['بداية التدريب',dmy(s.start)],['نهاية التدريب',dmy(s.end)]].map(([a,b])=>[a,esc(b)])))+card('الموبايل والعنوان',
+      `${[s.phone||'',...(s.extraPhones||[]),''].slice(0,5).map((v,i)=>`<label>${i?'موبايل إضافي':'الموبايل الأساسي'}<input class="ph" type="tel" value="${esc(v)}"></label>`).join('')}<label>الإيميل (إجباري)<input id="ml" type="email" dir="ltr" maxlength="100" value="${esc(s.mail||'')}"></label><label>العنوان<textarea id="adr" maxlength="300">${esc(s.address||'')}</textarea></label>
       ${btn('حفظ التعديل',async()=>{const list=[...document.querySelectorAll('.ph')].map(x=>digits(x.value).replace(/[\s-]/g,'')).filter(Boolean);if(!list.length)return alert('اكتب رقم موبايل واحد على الأقل.');if(list.some(x=>!/^\+?\d{10,14}$/.test(x)))return alert('راجع أرقام الموبايل.');
-        const d={phone:list[0],extraPhones:list.slice(1),address:$('adr').value.trim()};await db.collection('students').doc(sid).update(d);Object.assign(s,d);alert('تم الحفظ ✓');await go('me')},'p')}<p>تقدر تضيف رقم، احفظ، وهتظهر خانة جديدة.</p>`);
+        const ml=$('ml').value.trim().toLowerCase();if(!isMail(ml))return alert('اكتب إيميل صحيح.');const d={phone:list[0],extraPhones:list.slice(1),address:$('adr').value.trim(),mail:ml};await db.collection('students').doc(sid).update(d);Object.assign(s,d);alert('تم الحفظ ✓');await go('me')},'p')}<p>تقدر تضيف رقم، احفظ، وهتظهر خانة جديدة.</p>`);
     // absence limit: status per rotation + warning when exceeded
     try{const ab=await all(db.collection('absences').where('sid','==',sid)),rr=absRot([s],thisMonth(),ab.filter(x=>x.monthly),ab.filter(x=>x.date)),over=rr.filter(o=>o.over);
       if(tab==='abs'&&rr.length)m.insertAdjacentHTML('afterbegin',card('الغياب المسموح في الروتيشن',table(['الروتيشن','صباحي','نبطشيات','الإجمالي','المسموح','الحالة'],rr.map(o=>[esc(o.label),o.am,o.duty,o.am+o.duty,o.limit,o.over?'<b class="warn">متجاوز بـ '+o.excess+' يوم</b>':'تمام'])))+'');
@@ -257,15 +321,32 @@ const fixRot=n=>RMAP[rkey(n)]||String(n||'').trim();
 async function adminStart(){
   [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
+  try{REGN=(await all(db.collection('registrations'))).length}catch(x){REGN=0}
   home();
   // students added after publishing get the saved default (only missing ones, server time)
   if(synced)try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
-const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['acc','الحسابات',accounts]];
+const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations]];
 const page=(tab,html)=>{shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
+// pending self-registrations: "تسجيل الطالب" opens the student form pre-filled (you add fingerprint, system and dates); saving it removes the request
+// builds the student (with its rotations and end date) from the registration: 12 months = first rotation + automatic distribution; less = the chosen rotations, durations by system
+function generateFrom(s,names){
+  const dur=s.months||12;let used=0;s.rotations=[];
+  for(const name of names){if(used>=dur)break;const l=Math.min(dur-used,rotLen(s.system,s.year,name)),e=addMon(s.start,used+l);e.setDate(e.getDate()-1);s.rotations.push({name,start:isoD(addMon(s.start,used)),end:isoD(e)});used+=l}
+  s.end=endOf(s.start,dur);
+}
+const regPre=r=>{const s={name:r.name||'',phone:r.phone||'',mail:r.mail||'',extraPhones:[],address:r.address||'',uni:r.uni||'',system:r.system||'old',year:r.year||1,months:r.months||12,start:r.start||'',end:'',rotations:[]};
+  if(s.start){if(s.months>=12)generate(s,r.first||'');else if((r.rots||[]).length)generateFrom(s,r.rots);else s.end=endOf(s.start,s.months)}
+  return s};
+async function registrations(){
+  const rs=(await all(db.collection('registrations'))).sort((a,b)=>(a.created?.toMillis?.()||0)-(b.created?.toMillis?.()||0));REGN=rs.length;
+  page('reg',()=>card('طلبات التسجيل ('+rs.length+')',table(['الاسم','الموبايل','الإيميل','العنوان','الجامعة','النظام','المدة','البداية','النهاية','الروتيشنات','تنبيه','القرار'],rs.map(r=>[esc(r.name),esc(r.phone),esc(r.mail||''),esc(r.address),esc(r.uni),r.system==='new'?'جديد - السنة '+(r.year===2?'الثانية':'الأولى'):'قديم',(r.months||12)+' شهر',dmy(r.start),r.start?dmy(endOf(r.start,r.months||12)):'',(r.months||12)>=12?'أول روتيشن: '+esc(r.first||''):esc((r.rots||[]).join('، ')),
+    S.some(x=>[x.phone,...(x.extraPhones||[])].includes(r.phone))?'<span class="warn">الرقم موجود عند طالب مسجل</span>':'',
+    btn('تسجيل الطالب',()=>edit(null,regPre(r),r.id),'p')+' '+btn('حذف',async()=>{if(!confirm('حذف طلب '+r.name+'؟'))return;await db.collection('registrations').doc(r.id).delete();await registrations()})]))));
+}
 const saveStudent=async s=>{const{id,...d}=s;await db.collection('students').doc(id).set(d)};
 const saveLists=()=>db.collection('meta').doc('lists').set({unis:L.unis,rots:L.rots});
 const active=()=>S.filter(s=>!s.evacuated);
@@ -286,9 +367,10 @@ const STATUS=[['active','نشط'],['seconded','منتدب'],['dropped','منقط
 const stOf=s=>s.status||(s.evacuated?'evacuated':'active');
 const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>active().filter(s=>s.end&&s.end<today());
+const noFp=s=>!String(s.fp||'').trim();   // student with no fingerprint number
 function home(){
-  page('home',()=>`<div class="row">${[['إيصالات مستنية',R.length,requests],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
-  +(S.length?'':card('البداية','<p>مفيش طلبة لسه. روح لـ"الحسابات" واستورد بيانات البرنامج القديم.</p>')));
+  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طالب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['طلبة بدون رقم بصمة',active().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  +(S.length?'':card('البداية','<p>مفيش طلبة لسه. دوس "＋ تسجيل طالب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
 }
 function dutiesPage(){
   page('home',()=>card('تسجيل النبطشيات الافتراضية للشهر الجديد','<div id="tplbox"><p>جاري التحميل…</p></div>')+`<div class="row noprint">${btn('رجوع للرئيسية',home)}</div>`);
@@ -401,25 +483,71 @@ async function exportStudents(list,ev){
   const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};X.utils.book_append_sheet(wb,ws,'الطلبة');
   X.writeFile(wb,'students-'+(ev||'current')+'-'+today()+'.xlsx');
 }
-function students(mode){
-  page('st',()=>card(mode==='ended'?'انتهى تدريبهم':'الطلبة',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev">${opts([['','الحاليين (غير المخلين)'],['all','الكل'],...STATUS],'')}</select></label><label><select id="su">${uniOpts('')}</select></label>${btn('＋ طالب جديد',()=>edit(null),'p')}${btn('تصدير الطلبة (Excel)',()=>exportStudents(getList(),$('ev').value))}</div><div id="lst"></div>`));
-  // the students matching the current filters (status / university / search); the Excel export uses the same list
-  const getList=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value;
-    return(mode==='ended'?ended():S.filter(s=>ev==='all'||(ev===''?!s.evacuated:stOf(s)===ev))).filter(s=>!u||s.uni===u).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone+' '+(s.extraPhones||[]).join(' ')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'))};
-  const draw=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value;
-    if(mode!=='ended'&&!q&&!ev&&!u){$('lst').innerHTML='<p>اكتب اسم أو رقم بصمة أو موبايل، أو اختار جامعة أو حالة عشان تظهر الأسماء.</p>';return}
-    const list=getList();
-    $('lst').innerHTML=`<p>${list.length} طالب</p>`+table(['الاسم','البصمة','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],list.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),esc(s.fp),esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))+(certUni(s)?' '+btn('شهادة',()=>certificate(s)):'')]))+exportBar()};
-  $('q').oninput=draw;$('ev').onchange=$('su').onchange=draw;draw();
+// one workbook: first sheet = every student (all statuses), then one sheet of full details per student
+async function exportAllDetails(){
+  if(!S.length)return alert('مفيش طلبة.');
+  try{
+    const[X,abs,dut,nts]=await Promise.all([loadXLSX(),all(db.collection('absences')),all(db.collection('duties')),all(db.collection('notes'))]);
+    const N=Object.fromEntries(nts.map(x=>[x.id,x.text||'']));
+    const A={},D={};abs.forEach(x=>(A[x.sid]=A[x.sid]||[]).push(x));dut.forEach(x=>(D[x.sid]=D[x.sid]||[]).push(x));
+    const rank=s=>STATUS.findIndex(x=>x[0]===stOf(s));
+    const list=S.slice().sort((a,b)=>rank(a)-rank(b)||(a.name||'').localeCompare(b.name||'','ar'));
+    const used=new Set(['كل الطلبة']);
+    const names=list.map((s,i)=>{const base=((i+1)+' '+(s.name||'طالب')).replace(/[\[\]:*?\/\\']/g,' ').replace(/\s+/g,' ').slice(0,31).trim();let n=base;for(let k=2;used.has(n);k++)n=base.slice(0,26)+' '+k;used.add(n);return n});
+    const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
+    const link=(ws,addr,sheet)=>{if(ws[addr])ws[addr].l={Target:"#'"+sheet+"'!A1"}};
+    const idx=X.utils.aoa_to_sheet([['م','اسم الطالب (اضغط لفتح صفحته)','رقم البصمة','الجامعة','الموبايل','الروتيشن الحالي','بداية الامتياز','نهاية الامتياز','حالة الطالب'],
+      ...list.map((s,i)=>[i+1,s.name||'—',s.fp||'',s.uni||'',s.phone||'',curRotName(s),dmy(s.start),dmy(s.end),stName(s)])]);
+    idx['!cols']=[6,34,12,34,15,22,15,15,13].map(wch=>({wch}));
+    idx['!autofilter']={ref:idx['!ref']};
+    list.forEach((s,i)=>link(idx,'B'+(i+2),names[i]));
+    X.utils.book_append_sheet(wb,idx,'كل الطلبة');
+    list.forEach((s,i)=>{
+      const R2=[['← رجوع لكشف الأسماء'],[],['بيانات الطالب'],
+        ['الاسم',s.name||''],['رقم البصمة',s.fp||''],['الموبايل',s.phone||''],['موبايلات إضافية',(s.extraPhones||[]).join(' - ')],['الإيميل',s.mail||''],['العنوان',s.address||''],['الجامعة',s.uni||''],
+        ['النظام',s.system==='new'?'جديد — السنة '+(s.year||1):'قديم'],['مدة التدريب',durOf(s)+' شهر'],['بداية التدريب',dmy(s.start)],['نهاية التدريب',dmy(s.end)],['المبلغ الشهري',+s.fee||''],['الحالة',stName(s)],['ملحوظات',N[s.id]||'']];
+      const sec=(title,head,rows)=>{R2.push([],[title]);if(rows.length)R2.push(head,...rows);else R2.push(['لا يوجد'])};
+      sec('الروتيشنات',['الروتيشن','من','إلى'],(s.rotations||[]).map(r=>[r.name||'',dmy(r.start),dmy(r.end)]));
+      const pays=Object.entries(s.pays||{}).sort();
+      sec('المدفوعات',['الشهر','رقم الوصل','التاريخ','المبلغ'],pays.map(([m,p])=>[m,p.receipt||'',dmy(p.date),+p.amount||0]));
+      if(pays.length)R2.push(['الإجمالي','','',Math.round(pays.reduce((t,[,p])=>t+(+p.amount||0),0)*100)/100]);
+      const ab=A[s.id]||[];
+      sec('الغياب الشهري',['الشهر','غياب صباحي','غياب نبطشيات'],ab.filter(x=>x.monthly).sort((a,b)=>a.month.localeCompare(b.month)).map(x=>[x.month,+x.am||0,+x.duty||0]));
+      sec('أيام الغياب',['التاريخ','النوع'],ab.filter(x=>!x.monthly&&x.date).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي']));
+      sec('النبطشيات',['التاريخ','النوع','الروتيشن','مجموعة الصباحي'],(D[s.id]||[]).flatMap(d=>(d.duties||[]).filter(x=>x.date).map(x=>({...x,g:d.group}))).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.type==='mid'?'ميد':'مبيت',rotAt(s.rotations,x.date),x.g==='tue'?'الثلاثاء والأربعاء والخميس':'السبت والأحد والاثنين']));
+      const ws=X.utils.aoa_to_sheet(R2);
+      ws['!cols']=[24,34,24,28].map(wch=>({wch}));
+      link(ws,'A1','كل الطلبة');
+      X.utils.book_append_sheet(wb,ws,names[i])});
+    X.writeFile(wb,'all-students-'+today()+'.xlsx',{compression:true});
+  }catch(x){console.error(x);alert('الملف متعملش: '+(x.message||x))}
 }
-async function edit(student){
+function students(mode,pre){
+  page('st',()=>card(mode==='ended'?'انتهى تدريبهم':'الطلبة',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev">${opts([['','الحاليين (غير المخلين)'],['all','الكل'],...STATUS],'')}</select></label><label><select id="su">${uniOpts('')}</select></label><label><select id="mi">${opts([['','كل الطلبة'],['nofp','بدون رقم بصمة'],['nomail','بدون إيميل']],'')}</select></label>${btn('＋ طالب جديد',()=>edit(null),'p')}${btn('تصدير الطلبة (Excel)',()=>exportStudents(getList(),$('ev').value))}${btn('تصدير جميع البيانات',exportAllDetails,'p')}</div><div id="lst"></div>`));
+  // the students matching the current filters (status / university / search); the Excel export uses the same list
+  const getList=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value,mi=$('mi').value;
+    return(mode==='ended'?ended():S.filter(s=>ev==='all'||(ev===''?!s.evacuated:stOf(s)===ev))).filter(s=>!u||s.uni===u).filter(s=>!mi||(mi==='nofp'?noFp(s):!isMail(s.mail))).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone+' '+(s.extraPhones||[]).join(' ')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'))};
+  // only 10 rows are shown at a time (previous / next); the Excel export above still exports the whole filtered list
+  const PER=10;let pg=0;
+  const show=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value,mi=$('mi').value;
+    if(mode!=='ended'&&!q&&!ev&&!u&&!mi){$('lst').innerHTML='<p>اكتب اسم أو رقم بصمة أو موبايل، أو اختار جامعة أو حالة عشان تظهر الأسماء.</p>';return}
+    const list=getList(),pages=Math.max(1,Math.ceil(list.length/PER)),noMail=list.filter(x=>!isMail(x.mail)).length,noFpN=list.filter(noFp).length;pg=Math.min(pg,pages-1);
+    const part=list.slice(pg*PER,pg*PER+PER),info=list.length?`${list.length} طالب — المعروض ${pg*PER+1} إلى ${pg*PER+part.length}`+(noFpN?` — <span class="warn">بدون بصمة: ${noFpN}</span>`:'')+(noMail?` — <span class="warn">بدون إيميل: ${noMail}</span>`:''):'مفيش طلبة بالفلتر ده';
+    const pager=pages>1?`<div class="row noprint">${btn('السابق',()=>{pg--;show()})}<span>صفحة ${pg+1} من ${pages}</span>${btn('التالي',()=>{pg++;show()})}</div>`:'';
+    $('lst').innerHTML=`<p>${info}</p>`+table(['الاسم','البصمة','الإيميل','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],part.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),noFp(s)?'<span class="warn">ناقص</span>':esc(s.fp),isMail(s.mail)?esc(s.mail):'<span class="warn">ناقص</span>',esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))+(certUni(s)?' '+btn('شهادة',()=>certificate(s)):'')]))+pager;
+    const bs=[...$('lst').querySelectorAll('.row button')];if(pg===0&&bs[0])bs[0].disabled=true;if(pg>=pages-1&&bs[1])bs[1].disabled=true};
+  const draw=()=>{pg=0;show()};
+  $('q').oninput=draw;$('ev').onchange=$('su').onchange=$('mi').onchange=draw;
+  if(pre&&pre.mi)$('mi').value=pre.mi;draw();
+}
+async function edit(student,pre,regId){
   if(student){const fresh=await one('students',student.id);if(fresh){Object.assign(student,fresh)}}
-  const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,months:12,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active'};
+  const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,months:12,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active',...(pre||{})};
   if(student)s.months=durOf(s);
   const month=nextMonth();
   const note=student?await one('notes',s.id):null;
   const mab={};if(student)(await all(db.collection('absences').where('sid','==',s.id))).filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
-  const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['extra','موبايلات إضافية'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
+  const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['extra','موبايلات إضافية'],['mail','الإيميل (إجباري)','email'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
   // the payments table is editable: fold its inputs (data-k = the month a row was drawn with) back into s.pays
   let payConflict='';
   const readPays=()=>{
@@ -441,18 +569,20 @@ async function edit(student){
     if(!ms.length){$('ak').value='';$('ar').disabled=false;$('an').disabled=false;return alert('حدد بداية التدريب الأول (واحفظ الطالب لو جديد).')}
     $('am').value=ms[0];if(f)$('aa').value=f*ms.length;
     $('hint').textContent='أمر الدفع بيغطي فترة التدريب كلها: '+ms.length+' شهر من '+ms[0]+' إلى '+ms[ms.length-1]+(f?' · المبلغ '+money(f*ms.length):' · اكتب المبلغ الإجمالي')};
-  const read=()=>{F.forEach(([k,,t])=>s[k]=t==='number'?+$('f_'+k).value:t==='date'?$('f_'+k).value:digits($('f_'+k).value));s.extraPhones=s.extra.split(/[-،,\s]+/).filter(Boolean);delete s.extra;s.uni=$('f_uni').value;s.system=$('f_sys').value;s.year=+$('f_year').value;s.months=+$('f_dur').value||12;s.status=$('f_status').value;s.evacuated=s.status==='evacuated';
+  const read=()=>{F.forEach(([k,,t])=>s[k]=t==='number'?+$('f_'+k).value:t==='date'?$('f_'+k).value:t==='email'?$('f_'+k).value.trim().toLowerCase():digits($('f_'+k).value));s.extraPhones=s.extra.split(/[-،,\s]+/).filter(Boolean);delete s.extra;s.uni=$('f_uni').value;s.system=$('f_sys').value;s.year=+$('f_year').value;s.months=+$('f_dur').value||12;s.status=$('f_status').value;s.evacuated=s.status==='evacuated';
     s.rotations=s.rotations.map((r,i)=>({name:$('rn'+i).value,start:$('rs'+i).value,end:$('re'+i).value}));
     document.querySelectorAll('.ma').forEach(i=>{const m=i.dataset.m;(mab[m]=mab[m]||{})[i.dataset.k]=i.value});readPays()};
   const save=async()=>{
     read();if(payConflict)return;if(!s.name)return alert('اكتب الاسم.');
+    if(!isMail(s.mail))return alert('الإيميل إجباري. اكتب إيميل الطالب بشكل صحيح.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
     for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m,allowPart:true});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
     await syncSuspend(s);
     await Promise.all([saveStudent(s),db.collection('notes').doc(s.id).set({text:$('f_note').value})]);
     const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;
     let msg='تم الحفظ ✓';
-    if(s.fp&&s.loginFp!==s.fp){try{if(await makeAccount(s))msg+='\nتم عمل حساب للطالب. اليوزر: '+s.fp+' وكلمة السر: '+DEFAULT_PW}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). اعمله من صفحة الحسابات.'}}
+    if(s.fp&&s.loginFp!==s.fp){try{if(await makeAccount(s))msg+='\nتم عمل حساب للطالب. اليوزر: '+s.fp+' وكلمة السر: '+DEFAULT_PW}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). احفظ الطالب تاني عشان يتعمل.'}}
+    if(regId&&!student){try{await db.collection('registrations').doc(regId).delete();REGN=Math.max(0,REGN-1)}catch(x){console.error(x)}}
     alert(msg);return true};
   const saveAbs=async()=>{
     read();const b=db.batch(),n=v=>v===''||v==null?null:+v;
@@ -790,27 +920,4 @@ function convert(o){
     rotations.push({name:fixRot(r.name),start:st[0]||'',end:en[en.length-1]||''})});
   const evacuated=typeof o.evacuated==='boolean'?o.evacuated:/تم الاخلاء|تم الإخلاء/.test(o.note||'');
   return{student:{id:'o'+o.id,name:o.name||'',fp:digits(o.fp),phone:o.phone||'',address:o.address||'',uni:fixUni(o.uni),system:/^(5\+2|2\+5|جديد)/.test(o.system)?'new':'old',year:/الثانية/.test(o.system)?2:1,start:iso(o.start),end:iso(o.end),fee,rotations,pays,evacuated,status:evacuated?'evacuated':'active'},note:[o.note,...extra].filter(Boolean).join('\n')};
-}
-function accounts(){
-  const need=()=>S.filter(s=>s.fp&&!s.loginFp);
-  page('acc',()=>card('استيراد من البرنامج القديم',`<p>اختار ملف البرنامج القديم (html). الطلبة الموجودين مش هيتكتب عليهم.</p><input type="file" id="imp" accept=".html">`)
-  +card('حسابات الطلبة',`<p>من غير حساب: ${need().length} · من غير رقم بصمة: ${active().filter(s=>!s.fp).length}</p>${btn('إنشاء الحسابات',async()=>{
-    const made=[];let err='';
-    try{for(const s of need()){if(S.some(x=>x!==s&&x.loginFp===s.fp))continue;const p=await makeAccount(s);made.push([esc(s.name),esc(s.fp),p])}}catch(x){err=x.code||x.message}
-    $('out').innerHTML=(err?`<p class="warn">وقف بسبب: ${esc(err)}. اطبع اللي اتعمل، وكمل بعد ساعة.</p>`:'')+'<p>تم إنشاء '+made.length+' حساب. اليوزر هو رقم البصمة.</p>'+table(['الاسم','البصمة','كلمة السر الافتراضية'],made)+exportBar()},'p')} ${btn('إغلاق حسابات غير النشطين',async()=>{
-    const list=S.filter(s=>stOf(s)!=='active'&&!s.suspended);
-    if(!list.length)return alert('كل الطلبة غير النشطين حساباتهم مقفولة بالفعل ✓');
-    if(!confirm('إغلاق حسابات '+list.length+' طالب غير نشط (منتدب أو منقطع أو تم الإخلاء)؟'))return;
-    for(const s of list){await syncSuspend(s);await db.collection('students').doc(s.id).update({suspended:true,autoSusp:true})}
-    alert('تم إغلاق '+list.length+' حساب ✓');accounts()},'d')}<div id="out"></div>`));
-  $('imp').onchange=async e=>{
-    try{
-      const m=(await e.target.files[0].text()).match(/<script id="data" type="application\/json">([\s\S]*?)<\/script>/);
-      const list=JSON.parse(m[1]).students.map(convert).filter(x=>!S.some(s=>s.id===x.student.id));
-      if(!confirm('استيراد '+list.length+' طالب؟'))return;
-      for(const x of list){await saveStudent(x.student);await db.collection('notes').doc(x.student.id).set({text:x.note});S.push(x.student)}
-      L.unis=[...new Set([...L.unis,...S.map(s=>s.uni)])].filter(Boolean);L.rots=[...new Set([...L.rots,...S.flatMap(s=>s.rotations.map(r=>r.name))])].filter(Boolean);await saveLists();
-      alert('تم استيراد '+list.length+' طالب ✓');home();
-    }catch(x){console.error(x);alert('تعذر الاستيراد: '+(x.code||x.message))}
-  };
 }
