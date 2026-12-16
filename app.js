@@ -367,8 +367,9 @@ const STATUS=[['active','نشط'],['seconded','منتدب'],['dropped','منقط
 const stOf=s=>s.status||(s.evacuated?'evacuated':'active');
 const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>active().filter(s=>s.end&&s.end<today());
+const noFp=s=>!String(s.fp||'').trim();   // student with no fingerprint number
 function home(){
-  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طالب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طالب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['طلبة بدون رقم بصمة',active().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. دوس "＋ تسجيل طالب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
 }
 function dutiesPage(){
@@ -482,22 +483,23 @@ async function exportStudents(list,ev){
   const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};X.utils.book_append_sheet(wb,ws,'الطلبة');
   X.writeFile(wb,'students-'+(ev||'current')+'-'+today()+'.xlsx');
 }
-function students(mode){
-  page('st',()=>card(mode==='ended'?'انتهى تدريبهم':'الطلبة',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev">${opts([['','الحاليين (غير المخلين)'],['all','الكل'],...STATUS],'')}</select></label><label><select id="su">${uniOpts('')}</select></label>${btn('＋ طالب جديد',()=>edit(null),'p')}${btn('تصدير الطلبة (Excel)',()=>exportStudents(getList(),$('ev').value))}</div><div id="lst"></div>`));
+function students(mode,pre){
+  page('st',()=>card(mode==='ended'?'انتهى تدريبهم':'الطلبة',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev">${opts([['','الحاليين (غير المخلين)'],['all','الكل'],...STATUS],'')}</select></label><label><select id="su">${uniOpts('')}</select></label><label><select id="mi">${opts([['','كل الطلبة'],['nofp','بدون رقم بصمة'],['nomail','بدون إيميل']],'')}</select></label>${btn('＋ طالب جديد',()=>edit(null),'p')}${btn('تصدير الطلبة (Excel)',()=>exportStudents(getList(),$('ev').value))}</div><div id="lst"></div>`));
   // the students matching the current filters (status / university / search); the Excel export uses the same list
-  const getList=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value;
-    return(mode==='ended'?ended():S.filter(s=>ev==='all'||(ev===''?!s.evacuated:stOf(s)===ev))).filter(s=>!u||s.uni===u).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone+' '+(s.extraPhones||[]).join(' ')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'))};
+  const getList=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value,mi=$('mi').value;
+    return(mode==='ended'?ended():S.filter(s=>ev==='all'||(ev===''?!s.evacuated:stOf(s)===ev))).filter(s=>!u||s.uni===u).filter(s=>!mi||(mi==='nofp'?noFp(s):!isMail(s.mail))).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone+' '+(s.extraPhones||[]).join(' ')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'))};
   // only 10 rows are shown at a time (previous / next); the Excel export above still exports the whole filtered list
   const PER=10;let pg=0;
-  const show=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value;
-    if(mode!=='ended'&&!q&&!ev&&!u){$('lst').innerHTML='<p>اكتب اسم أو رقم بصمة أو موبايل، أو اختار جامعة أو حالة عشان تظهر الأسماء.</p>';return}
-    const list=getList(),pages=Math.max(1,Math.ceil(list.length/PER)),noMail=list.filter(x=>!isMail(x.mail)).length;pg=Math.min(pg,pages-1);
-    const part=list.slice(pg*PER,pg*PER+PER),info=list.length?`${list.length} طالب — المعروض ${pg*PER+1} إلى ${pg*PER+part.length}`+(noMail?` — <span class="warn">بدون إيميل: ${noMail}</span>`:''):'مفيش طلبة بالفلتر ده';
+  const show=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value,mi=$('mi').value;
+    if(mode!=='ended'&&!q&&!ev&&!u&&!mi){$('lst').innerHTML='<p>اكتب اسم أو رقم بصمة أو موبايل، أو اختار جامعة أو حالة عشان تظهر الأسماء.</p>';return}
+    const list=getList(),pages=Math.max(1,Math.ceil(list.length/PER)),noMail=list.filter(x=>!isMail(x.mail)).length,noFpN=list.filter(noFp).length;pg=Math.min(pg,pages-1);
+    const part=list.slice(pg*PER,pg*PER+PER),info=list.length?`${list.length} طالب — المعروض ${pg*PER+1} إلى ${pg*PER+part.length}`+(noFpN?` — <span class="warn">بدون بصمة: ${noFpN}</span>`:'')+(noMail?` — <span class="warn">بدون إيميل: ${noMail}</span>`:''):'مفيش طلبة بالفلتر ده';
     const pager=pages>1?`<div class="row noprint">${btn('السابق',()=>{pg--;show()})}<span>صفحة ${pg+1} من ${pages}</span>${btn('التالي',()=>{pg++;show()})}</div>`:'';
-    $('lst').innerHTML=`<p>${info}</p>`+table(['الاسم','البصمة','الإيميل','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],part.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),esc(s.fp),isMail(s.mail)?esc(s.mail):'<span class="warn">ناقص</span>',esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))+(certUni(s)?' '+btn('شهادة',()=>certificate(s)):'')]))+pager;
+    $('lst').innerHTML=`<p>${info}</p>`+table(['الاسم','البصمة','الإيميل','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة',''],part.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),noFp(s)?'<span class="warn">ناقص</span>':esc(s.fp),isMail(s.mail)?esc(s.mail):'<span class="warn">ناقص</span>',esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),btn('فتح',()=>edit(s))+(certUni(s)?' '+btn('شهادة',()=>certificate(s)):'')]))+pager;
     const bs=[...$('lst').querySelectorAll('.row button')];if(pg===0&&bs[0])bs[0].disabled=true;if(pg>=pages-1&&bs[1])bs[1].disabled=true};
   const draw=()=>{pg=0;show()};
-  $('q').oninput=draw;$('ev').onchange=$('su').onchange=draw;draw();
+  $('q').oninput=draw;$('ev').onchange=$('su').onchange=$('mi').onchange=draw;
+  if(pre&&pre.mi)$('mi').value=pre.mi;draw();
 }
 async function edit(student,pre,regId){
   if(student){const fresh=await one('students',student.id);if(fresh){Object.assign(student,fresh)}}
