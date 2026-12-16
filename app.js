@@ -296,66 +296,94 @@ function dutiesPage(){
 }
 const uniOpts=sel=>opts([['','كل الجامعات'],...[...new Set(S.map(s=>s.uni).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'))],sel);
 const curRot=s=>{const t=today(),r=(s.rotations||[]).find(r=>r.start&&r.end&&r.start<=t&&t<=r.end);return r?esc(r.name):'—'};
-/* ---------- certificate (A4 landscape, printable; text is editable before printing) ---------- */
+/* ---------- certificate: the official form (A4 portrait). Extra data lives in s.cert; every line is editable before printing ---------- */
 const CERT_CSS=`#certov{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100;background:#e5e7eb;overflow:auto;padding:10px;font-family:Cairo,Tahoma,Arial,sans-serif;direction:rtl}
-#certov .bar{max-width:1122px;margin:0 auto 10px;text-align:center;font-size:14px}
-#certov .bar button{margin:0 4px 6px;padding:9px 22px;border-radius:10px;border:0;font:inherit;font-weight:700;cursor:pointer;background:#6d28d9;color:#fff}
-#certov .bar button.x{background:#fff;color:#1f2a44}
+#certov .bar{max-width:794px;margin:0 auto 10px;text-align:center;font-size:14px}
+#certov .bar>button,#certov .pn button{margin:0 4px 6px;padding:9px 20px;border-radius:10px;border:0;font:inherit;font-weight:700;cursor:pointer;background:#6d28d9;color:#fff}
+#certov .bar>button.x,#certov .pn button.x{background:#fff;color:#1f2a44;border:1px solid #cbd5e1}
+#certov .tl{display:inline-block;margin:0 8px 6px;font-size:13px}
+#certov .tl input[type=number]{width:60px;padding:4px;border:1px solid #cbd5e1;border-radius:8px}
+#certov .pn{background:#fff;border-radius:10px;padding:8px 10px;margin:4px 0 8px;text-align:right}
+#certov .pn summary{cursor:pointer;font-weight:700;margin-bottom:6px}
+#certov .pn .g{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:6px}
+#certov .pn label{display:flex;flex-direction:column;font-size:13px;flex:1 1 150px}
+#certov .pn input,#certov .pn select{padding:6px;border:1px solid #cbd5e1;border-radius:8px;font:inherit}
 #certwrap{margin:0 auto;position:relative}
-#certsheet{width:1122px;height:793px;background:#fff;position:absolute;top:0;right:0;transform-origin:top right;box-sizing:border-box;padding:20px;color:#1f2a44;overflow:hidden}
-#certsheet .o{border:3px solid #1f3a5f;height:100%;box-sizing:border-box;padding:6px}
-#certsheet .i{border:5px double #b8923b;height:100%;box-sizing:border-box;padding:6px 44px;text-align:center}
-#certsheet .logo{height:118px;margin:-12px 0 -14px}
-#certsheet h1{margin:0;font-size:42px;color:#1f3a5f;font-weight:800;display:inline-block;padding:0 30px 6px;border-bottom:3px solid #b8923b}
-#certsheet .txt{font-size:20px;line-height:1.75;margin:0}
-#certsheet .nm{font-size:36px;font-weight:800;color:#1f3a5f;line-height:1.5;margin:2px 0}
-#certsheet .txt b{color:#1f3a5f}
-#certsheet .rs{width:100%;border-collapse:collapse;margin:8px 0 4px}
-#certsheet .rs td.h{width:50%;vertical-align:top;padding:0 8px}
-#certsheet table.ct{width:100%;border-collapse:collapse;font-size:14px}
-#certsheet table.ct th{background:#1f3a5f;color:#fff;padding:3px 6px;border:1px solid #1f3a5f}
-#certsheet table.ct td{padding:2px 6px;border:1px solid #cbd5e1}
-#certsheet .dt{text-align:center;font-size:16px;margin:8px 0 0}
-#certsheet .sg{width:100%;border-collapse:collapse;margin-top:6px}
-#certsheet .sg td{width:33%;text-align:center;font-size:18px;font-weight:700;vertical-align:bottom;height:84px}
-#certsheet .ln{display:block;border-top:2px solid #1f2a44;width:190px;margin:0 auto 4px}
-#certsheet .seal{display:inline-block;width:78px;height:78px;border:2px dashed #b8923b;border-radius:50%;line-height:74px;color:#b8923b;font-size:14px;font-weight:400}
+#certsheet{width:794px;min-height:1122px;background:#fff;position:absolute;top:0;right:0;transform-origin:top right;box-sizing:border-box;padding:0 54px 28px;color:#000;font-family:'Times New Roman','Traditional Arabic',Cairo,serif;font-weight:700;font-size:20px;line-height:1.7}
+#certsheet.fr{border:8px double #b8923b}
+#certsheet .lg{display:none;height:100px;margin:6px auto 0}
+#certsheet.fr .lg{display:block}
+#certsheet .c{text-align:center}
+#certsheet .nm{text-align:center;font-size:30px;line-height:1.5;margin:2px 0}
+#certsheet .en{direction:ltr;text-align:center;font-family:'Times New Roman',serif}
+#certsheet .par{text-align:justify}
+#certsheet .n{display:inline-block;direction:ltr;unicode-bidi:isolate}
+#certsheet table{width:100%;border-collapse:collapse}
+#certsheet table.ct{margin:10px 0;font-size:18px}
+#certsheet table.ct th,#certsheet table.ct td{border:1px solid #000;padding:2px 6px;text-align:center;line-height:1.6}
+#certsheet table.ct td.d{direction:ltr}
+#certsheet .sg td{text-align:center;vertical-align:top;font-size:17px;padding:0 4px}
 @media screen{#certsheet [contenteditable]:hover{outline:1px dashed #9ca3af}}
-@page{size:A4 landscape;margin:0}
-@media print{body>*:not(#certov){display:none!important}html,body{margin:0!important;padding:0!important;background:#fff!important}#certov{position:static!important;background:#fff!important;padding:0!important;overflow:visible!important}#certov .bar{display:none!important}#certwrap{width:1122px!important;height:793px!important;margin:0!important}#certsheet{transform:none!important;position:static!important}}`;
-function certificate(s){
-  const t=today(),done=!!s.end&&s.end<t,n=durOf(s),name=esc(s.name||''),uni=esc(s.uni||'');
-  const rots=(s.rotations||[]).filter(r=>r.name).slice().sort((a,b)=>(a.start||'').localeCompare(b.start||'')).map((r,i)=>({...r,i:i+1}));
-  const MW=['','شهر واحد','شهرين','ثلاثة شهور','أربعة شهور','خمسة شهور','ستة شهور','سبعة شهور','ثمانية شهور','تسعة شهور','عشرة شهور','أحد عشر شهرا','اثنى عشر شهرا','ثلاثة عشر شهرا','أربعة عشر شهرا','خمسة عشر شهرا','ستة عشر شهرا','سبعة عشر شهرا','ثمانية عشر شهرا','تسعة عشر شهرا','عشرين شهرا','واحد وعشرين شهرا','اثنين وعشرين شهرا','ثلاثة وعشرين شهرا','أربعة وعشرين شهرا'],mw=k=>MW[k]||k+' شهرا';
-  const tbl=rs=>`<table class="ct"><tr><th style="width:34px">م</th><th>الروتيشن</th><th style="width:96px">من</th><th style="width:96px">إلى</th></tr>${rs.map(r=>`<tr><td>${r.i}</td><td>${esc(r.name)}</td><td>${dmy(r.start)}</td><td>${dmy(r.end)}</td></tr>`).join('')}</table>`;
-  const half=Math.ceil(rots.length/2),cols=rots.length>6?[rots.slice(0,half),rots.slice(half)]:[rots];
-  // short separate lines (name on its own line): wraps correctly in every browser and each line is editable
-  const lines=[
-    ['txt','تشهد إدارة برنامج أطباء الامتياز بأن الطبيب/ة'],
-    ['nm',name],
-    uni?['txt','خريج/ة <b>'+uni+'</b>']:null,
-    ['txt',(done?'قد أتم/ت فترة التدريب (الامتياز) لمدة':'يتدرب/تتدرب حاليًا بالبرنامج (فترة الامتياز) لمدة')+' '+mw(n)],
-    ['txt','في الفترة من '+dmy(s.start)+' إلى '+dmy(s.end)],
-    rots.length?['txt','وفق الروتيشنات التالية:']:null
-  ].filter(Boolean).map(([c,h])=>`<div class="${c}" contenteditable="true">${h}</div>`).join('');
+@page{size:A4 portrait;margin:0}
+@media print{body>*:not(#certov){display:none!important}html,body{margin:0!important;padding:0!important;background:#fff!important}#certov{position:static!important;background:#fff!important;padding:0!important;overflow:visible!important}#certov .bar{display:none!important}#certwrap{width:794px!important;height:auto!important;margin:0!important}#certsheet{transform:none!important;position:static!important;min-height:0!important}}`;
+const ARD=v=>String(v==null?'':v).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
+const cdate=v=>v?ARD(String(v).replace(/-/g,'/')):'';      // 2025-11-01 -> ٢٠٢٥/١١/٠١ (year/month/day, as on the form)
+const nD=v=>v?`<span class="n">${cdate(v)}</span>`:'',nN=v=>v?`<span class="n">${ARD(esc(v))}</span>`:'';
+const SIGN0=[{t:'شئون الأطباء',n:'أ/ محمود بدوي'},{t:'مدير الإدارة',n:'أ/ سماح قدري'},{t:'مدير عام الخدمات الطبية',n:'أ.د/ فؤاد زناتي'},{t:'المدير التنفيذي',n:'أ.د/ محمد صبري'}];
+async function certificate(s){
+  const[sg,last]=await Promise.all([one('meta','certSign'),one('meta','certLast')]);
+  const c={gender:'m',birth:'',place:'',country:'',uniEn:'',eqDate:last?.eqDate||'',decNo:last?.decNo||'',decDate:last?.decDate||'',vNo:'',vDate:''};
+  Object.entries(s.cert||{}).forEach(([k,v])=>{if(v)c[k]=v});
+  const SG=sg?.list?.length?sg.list:SIGN0,t0=today(),done=!!s.end&&s.end<t0;
+  const rots=(s.rotations||[]).filter(r=>r.name).slice().sort((a,b)=>(a.start||'').localeCompare(b.start||''));
+  const body=()=>{
+    const m=c.gender!=='f',G=(a,b)=>m?a:b,E=(cls,h)=>`<div class="${cls}" contenteditable="true">${h}</div>`;
+    const eq=c.eqDate?`وقد أوصت لجنة المعادلات بجلستها بتاريخ ${nD(c.eqDate)} بالموافقة على معادلة درجة البكالوريوس في الطب والجراحة. `:'';
+    const dec=c.decNo?`وقد صدر قرار رئيس المجلس الأعلى للجامعات رقم (${nN(c.decNo)}) ${c.decDate?'بتاريخ '+nD(c.decDate)+' ':''}بمعادلة درجة البكالوريوس في الطب والجراحة. `:'';
+    const tr=`${done?G('وقد قضى فترة تدريبه','وقد قضت فترة تدريبها'):G('ويقضي فترة تدريبه','وتقضي فترة تدريبها')} بالمستشفيات الجامعية ${G('كطبيب','كطبيبة')} امتياز خلال الفترة من ${nD(s.start)} إلى ${nD(s.end)}${rots.length?' بالأقسام الآتية:':'.'}`;
+    return `<img class="lg" src="icon-512.png" alt="">`
+     +E('c',G('تشهد المستشفيات الجامعية / جامعة المنوفية بأن السيد الطبيب','تشهد المستشفيات الجامعية / جامعة المنوفية بأن السيدة الطبيبة'))
+     +E('nm',esc(s.name||''))
+     +`<table><tr><td>${E('','تاريخ الميلاد / '+nD(c.birth))}</td><td>${E('',' جهة الميلاد / '+esc(c.place))}</td></tr></table>`
+     +E('c',G('والحاصل','والحاصلة')+' على بكالوريوس الطب والجراحة من دولة '+esc(c.country)+' جامعة')
+     +E('en',esc(c.uniEn))
+     +E('par',eq+dec+tr)
+     +(rots.length?`<table class="ct"><tr><th style="width:44px">م</th><th>القسم</th><th style="width:150px">من</th><th style="width:150px">إلى</th></tr>${rots.map((r,i)=>`<tr><td>${ARD(i+1)}</td><td>${esc(r.name)}</td><td class="d">${cdate(r.start)}</td><td class="d">${cdate(r.end)}</td></tr>`).join('')}</table>`:'')
+     +E('par',G('وقد أعطي له هذه الشهادة بناء على طلبه وذلك لتقديمها إلى من يهمه الأمر','وقد أعطيت لها هذه الشهادة بناء على طلبها وذلك لتقديمها إلى من يهمه الأمر'))
+     +`<table><tr><td>${E('','قسيمة السداد '+nN(c.vNo))}</td><td>${E('','بتاريخ '+nD(c.vDate))}</td></tr></table>`
+     +E('c','وهذه شهادة منا بذلك')
+     +`<table class="sg" style="margin-top:10px"><tr>${SG.map(x=>`<td><div class="sgT" contenteditable="true">${esc(x.t)}</div></td>`).join('')}</tr><tr>${SG.map(x=>`<td><div class="sgN" contenteditable="true" style="margin-top:34px">${esc(x.n)}</div></td>`).join('')}</tr></table>`;
+  };
   $('certov')?.remove();
   if(!document.getElementById('certcss')){const st=document.createElement('style');st.id='certcss';st.textContent=CERT_CSS;document.head.appendChild(st)}
+  const lsGet=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+  const F=(k,l,type,x)=>`<label>${l}<input id="cf_${k}" type="${type||'text'}" value="${esc(c[k]||'')}" ${x||''}></label>`;
   const ov=document.createElement('div');ov.id='certov';
-  ov.innerHTML=`<div class="bar"><button id="certp">طباعة</button><button class="x" id="certx">إغلاق</button><div>الكلام في الشهادة قابل للتعديل: دوس عليه واكتب، وبعدين اطبع (ومن نافذة الطباعة تقدر تحفظها PDF).</div></div>
-<div id="certwrap"><div id="certsheet"><div class="o"><div class="i">
-<img class="logo" src="icon-512.png" alt="">
-<div><h1 contenteditable="true">${done?'شهادة إتمام فترة الامتياز':'شهادة قيد التدريب'}</h1></div>
-${lines}
-${rots.length?`<table class="rs"><tr>${cols.map(c=>`<td class="h">${tbl(c)}</td>`).join('')}</tr></table>`:''}
-<div class="txt" style="font-size:18px;margin:6px 0 0" contenteditable="true">وقد حُررت هذه الشهادة بناءً على طلب الطبيب/ة لتقديمها لمن يهمه الأمر.</div>
-<div class="dt" contenteditable="true">تحريرًا في: ${dmy(t)}</div>
-<table class="sg"><tr><td><span class="ln"></span><span contenteditable="true">مدير البرنامج</span></td><td><span class="seal">الختم</span></td><td><span class="ln"></span><span contenteditable="true">يعتمد</span></td></tr></table>
-</div></div></div></div>`;
+  ov.innerHTML=`<div class="bar"><button id="certp">طباعة</button><button class="x" id="certx">إغلاق</button>
+<span class="tl"><label><input type="checkbox" id="cfr"> الشعار والإطار</label></span><span class="tl">مسافة أعلى الصفحة (سم) <input type="number" id="ctop" min="0" max="12" step="0.5"></span>
+<details class="pn" open><summary>بيانات الشهادة (بتتحفظ للطالب)</summary><div class="g">
+<label>النوع<select id="cf_gender"><option value="m">ذكر</option><option value="f">أنثى</option></select></label>
+${F('birth','تاريخ الميلاد','date')}${F('place','جهة الميلاد')}${F('country','الدولة','text','list="cfco"')}<datalist id="cfco"><option value="روسيا"><option value="أوكرانيا"><option value="قيرغيزستان"></datalist>
+${F('uniEn','اسم الجامعة بالإنجليزي مع الدولة','text','dir="ltr" placeholder="Tyumen State Medical University – Russian Federation"')}
+${F('eqDate','تاريخ جلسة لجنة المعادلات','date')}${F('decNo','رقم قرار المجلس الأعلى')}${F('decDate','تاريخ القرار','date')}${F('vNo','رقم قسيمة السداد')}${F('vDate','تاريخ القسيمة','date')}
+</div><button id="csv">حفظ بيانات الشهادة</button><button class="x" id="csg">حفظ أسماء التوقيعات كإعداد دائم</button></details>
+<div>كل سطر في الشهادة قابل للتعديل: دوس عليه واكتب. عدّل البيانات من اللوحة الأول، وبعدين عدّل الكلام. ومن نافذة الطباعة تقدر تحفظها PDF.</div></div>
+<div id="certwrap"><div id="certsheet"><div id="certin"></div></div></div>`;
   document.body.appendChild(ov);
-  const wrap=$('certwrap'),sheet=$('certsheet'),fit=()=>{const k=Math.min(1,(innerWidth-20)/1122);wrap.style.width=1122*k+'px';wrap.style.height=793*k+'px';sheet.style.transform='scale('+k+')'};
-  fit();window.onresize=fit;
+  const wrap=$('certwrap'),sheet=$('certsheet'),inn=$('certin');
+  const fit=()=>{const k=Math.min(1,(innerWidth-20)/794);sheet.style.transform='scale('+k+')';wrap.style.width=794*k+'px';wrap.style.height=sheet.offsetHeight*k+'px'};
+  const draw=()=>{inn.innerHTML=body();fit()},rd=()=>{Object.keys(c).forEach(k=>{const e=$('cf_'+k);if(e)c[k]=e.value})};
+  $('cf_gender').value=c.gender;$('cfr').checked=lsGet('certFr','0')==='1';$('ctop').value=lsGet('certTop','3');
+  const look=()=>{sheet.classList.toggle('fr',$('cfr').checked);sheet.style.paddingTop=(+$('ctop').value||0)+'cm';lsSet('certFr',$('cfr').checked?'1':'0');lsSet('certTop',$('ctop').value);fit()};
+  $('cfr').onchange=$('ctop').oninput=look;look();draw();
+  const pn=ov.querySelector('.pn');pn.oninput=pn.onchange=e=>{if(e.target.id&&e.target.id.startsWith('cf_')){rd();draw()}};
+  window.onresize=fit;
   $('certp').onclick=()=>print();
   $('certx').onclick=()=>{ov.remove();window.onresize=null};
+  $('csv').onclick=async()=>{rd();s.cert={...c};await db.collection('students').doc(s.id).update({cert:s.cert});
+    await db.collection('meta').doc('certLast').set({eqDate:c.eqDate,decNo:c.decNo,decDate:c.decDate});alert('اتحفظت بيانات الشهادة ✓')};
+  $('csg').onclick=async()=>{const t=[...ov.querySelectorAll('.sgT')],n=[...ov.querySelectorAll('.sgN')];
+    await db.collection('meta').doc('certSign').set({list:t.map((x,i)=>({t:x.textContent.trim(),n:n[i].textContent.trim()}))});alert('اتحفظت أسماء التوقيعات ✓')};
 }
 const curRotName=s=>{const t=today(),r=(s.rotations||[]).find(r=>r.start&&r.end&&r.start<=t&&t<=r.end);return r?r.name:'—'};
 // real .xlsx: serial, name, university, current rotation, start, end, status — for exactly the students shown (status / university / search filters apply)
