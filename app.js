@@ -212,7 +212,33 @@ function mailGate(s,sid){
   ${btn('حفظ',async()=>{const ml=$('ml').value.trim().toLowerCase();if(!isMail(ml))return alert('اكتب إيميل صحيح.');
     await db.collection('students').doc(sid).update({phone:s.phone||'',extraPhones:s.extraPhones||[],address:s.address||'',mail:ml});await studentStart(sid)},'p')}${btn('خروج',()=>auth.signOut())}</div>`;
 }
+/* ---------- push notifications (OneSignal) ---------- */
+const OS_APP='e58e8e6f-6161-4373-89d0-4de7251c42a7';
+let osLoaded=false;
+function pushInit(sid){
+  if(osLoaded)return;osLoaded=true;
+  window.OneSignalDeferred=window.OneSignalDeferred||[];
+  OneSignalDeferred.push(async O=>{
+    try{
+      await O.init({appId:OS_APP,serviceWorkerPath:'MahmoudBadawy/OneSignalSDKWorker.js',serviceWorkerParam:{scope:'/MahmoudBadawy/'}});
+      await O.login(sid);
+      const b=document.createElement('button');b.id='pushBtn';
+      b.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9999;padding:11px 16px;border-radius:24px;border:0;background:#0b7285;color:#fff;font-weight:bold;box-shadow:0 2px 8px #0004';
+      const show=()=>{const on=O.User.PushSubscription.optedIn&&O.Notifications.permission;b.textContent=on?'🔔 الإشعارات شغالة':'🔔 تفعيل الإشعارات';b.style.background=on?'#2b8a3e':'#0b7285'};
+      b.onclick=async()=>{
+        if(!O.Notifications.isPushSupported())return alert('المتصفح ده مش بيدعم الإشعارات. افتح من كروم. لو آيفون: أضف البرنامج للشاشة الرئيسية الأول.');
+        await O.User.PushSubscription.optIn();show();
+        if(!O.Notifications.permission)alert('الإشعارات مقفولة من المتصفح. افتحها من إعدادات الموقع.');
+      };
+      O.User.PushSubscription.addEventListener('change',show);
+      show();document.body.appendChild(b);
+      auth.onAuthStateChanged(u=>{if(!u){b.remove();O.logout()}});
+    }catch(x){console.error('push',x)}
+  });
+  const s=document.createElement('script');s.src='https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';s.defer=true;document.head.appendChild(s);
+}
 async function studentStart(sid){
+  pushInit(sid);
   const s=await one('students',sid);
   if(!s)return loginView('لا توجد بيانات لهذا الحساب.');
   if(!isMail(s.mail))return mailGate(s,sid);   // every student must have an e-mail before using the app
