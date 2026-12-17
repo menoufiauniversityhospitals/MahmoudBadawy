@@ -369,7 +369,7 @@ const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>active().filter(s=>s.end&&s.end<today());
 const noFp=s=>!String(s.fp||'').trim();   // student with no fingerprint number
 function home(){
-  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طالب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['طلبة بدون رقم بصمة',active().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طالب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('🔒 تأمين كلمات السر',securePasswords)}${btn('تحميل كشف كلمات السر',exportPws)}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['طلبة بدون رقم بصمة',active().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين',active().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. دوس "＋ تسجيل طالب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
 }
 function dutiesPage(){
@@ -581,7 +581,7 @@ async function edit(student,pre,regId){
     await Promise.all([saveStudent(s),db.collection('notes').doc(s.id).set({text:$('f_note').value})]);
     const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;
     let msg='تم الحفظ ✓';
-    if(s.fp&&s.loginFp!==s.fp){try{if(await makeAccount(s))msg+='\nتم عمل حساب للطالب. اليوزر: '+s.fp+' وكلمة السر: '+DEFAULT_PW}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). احفظ الطالب تاني عشان يتعمل.'}}
+    if(s.fp&&s.loginFp!==s.fp){try{const np=await makeAccount(s);if(np)msg+='\nتم عمل حساب للطالب. اكتب البيانات دي وابعتها له:\nاليوزر: '+s.fp+'\nكلمة السر: '+np}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). احفظ الطالب تاني عشان يتعمل.'}}
     if(regId&&!student){try{await db.collection('registrations').doc(regId).delete();REGN=Math.max(0,REGN-1)}catch(x){console.error(x)}}
     alert(msg);return true};
   const saveAbs=async()=>{
@@ -882,7 +882,45 @@ async function removeLogin(s){
   for(const l of await all(db.collection('logins').where('sid','==',s.id)))await db.collection('logins').doc(l.id).delete();
   if(s.loginFp)await db.collection('fpmap').doc(s.loginFp).delete();
 }
-const DEFAULT_PW='1234567800';
+const DEFAULT_PW='1234567800';   // old shared password: only used to find accounts that still have it
+const PWKEY='internsNewPws';
+const pwList=()=>{try{return JSON.parse(localStorage.getItem(PWKEY)||'[]')}catch(e){return[]}};
+async function exportPws(){
+  const l=pwList();if(!l.length)return alert('مفيش كلمات سر جديدة محفوظة على الجهاز ده.');
+  const X=await loadXLSX();
+  const ws=X.utils.aoa_to_sheet([['م','الاسم','الموبايل','رقم البصمة (اليوزر)','كلمة السر المؤقتة','واتساب'],...l.map((x,i)=>[i+1,x.name,x.phone,x.fp,x.pw,x.phone?'ابعت':''])]);
+  l.forEach((x,i)=>{let n=String(x.phone||'').replace(/\D/g,''),c=ws['F'+(i+2)];if(!n||!c)return;if(n[0]==='0')n='2'+n;
+    c.l={Target:'https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+x.name+'\nالدخول لبرنامج أطباء الامتياز:\nرقم البصمة: '+x.fp+'\nكلمة السر المؤقتة: '+x.pw)}});
+  ws['!cols']=[6,34,16,18,18,10].map(wch=>({wch}));
+  const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};X.utils.book_append_sheet(wb,ws,'كلمات السر');
+  X.writeFile(wb,'passwords-'+today()+'.xlsx');
+}
+// gives a random password to every account that still has the shared one; accounts whose owner changed it are never touched
+async function securePasswords(){
+  if(!confirm('كل طبيب لسه مغيرش كلمة السر هتتغير كلمة سره، ومش هيعرف يدخل لحد ما تبعتله الجديدة.\nمتقفلش الصفحة لحد ما يخلص. تكمل؟'))return;
+  try{localStorage.setItem(PWKEY+'_t','1');localStorage.removeItem(PWKEY+'_t')}catch(e){return alert('المتصفح مانع الحفظ. افتح من كروم عادي (مش تصفح خفي).')}
+  await loadXLSX();
+  const ls=await all(db.collection('logins').where('must','==',true));
+  await auth2.setPersistence(firebase.auth.Auth.Persistence.NONE);
+  let ok=0,skip=0,stop='';
+  for(const l of ls){
+    const s=S.find(x=>x.id===l.sid);if(!s||!s.loginFp){skip++;continue}
+    try{
+      const m=await one('fpmap',s.loginFp);if(!m){skip++;continue}
+      const c=await auth2.signInWithEmailAndPassword(m.email,DEFAULT_PW);
+      if(c.user.uid!==l.id){skip++;continue}
+      const pw=rand(8),rest=pwList().filter(x=>x.fp!==s.loginFp);
+      // saved BEFORE the change, so a password can never be lost half way
+      localStorage.setItem(PWKEY,JSON.stringify([...rest,{name:s.name,phone:s.phone||'',fp:s.loginFp,pw}]));
+      await c.user.updatePassword(pw);ok++;
+    }catch(x){console.error(s.name,x);
+      if(x.code==='auth/too-many-requests'||x.code==='auth/network-request-failed'){stop=x.code;break}
+      skip++}
+    finally{await auth2.signOut()}
+  }
+  alert('اتغيرت كلمة السر لـ '+ok+' طبيب.\nمتغيرش: '+skip+(stop?'\nوقف قبل ما يخلص ('+stop+'). استنى ربع ساعة ودوس الزرار تاني.':''));
+  if(pwList().length)await exportPws();
+}
 // a student who is not "active" (seconded / dropped / evacuated) is locked out automatically.
 // when he goes back to active, only an account we closed ourselves (autoSusp) is reopened; a manual suspension stays.
 async function syncSuspend(s){
@@ -896,7 +934,7 @@ async function makeAccount(s){
   if(stOf(s)!=='active'&&!s.suspended){s.suspended=true;s.autoSusp=true}
   const fp=String(s.fp||'').replace(/\//g,'');
   if(!fp){alert('الطالب ملوش رقم بصمة. اكتبه واحفظ الأول.');return}
-  const email='s'+rand(14)+'@interns.app',pw=DEFAULT_PW;
+  const email='s'+rand(14)+'@interns.app',pw=rand(8);
   const cred=await auth2.createUserWithEmailAndPassword(email,pw);await auth2.signOut();
   if(s.loginFp)await removeLogin(s);
   s.loginFp=fp;
