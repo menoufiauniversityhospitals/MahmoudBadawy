@@ -41,6 +41,20 @@ const dmy=v=>v?v.split('-').reverse().join('/'):'';
 const rand=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x%10).join('');
 const all=async q=>(await q.get()).docs.map(d=>({id:d.id,...d.data()}));
 const one=async(c,id)=>{const d=await db.collection(c).doc(id).get();return d.exists?{id,...d.data()}:null};
+// ---- push notification to interns: goes through the Apps Script relay, which checks that the caller is an admin ----
+const NOTIFY_URL='https://script.google.com/macros/s/AKfycbz3niOptVk0XVVdDWT_sq8hZBI2O0g88L6pBuNwr-ul9QCtm9QQApIlbJK29ltYw5Qkfg/exec';
+// to = one student id, a list of ids, or 'all'. Returns 'sent' | 'nodevice' | 'fail'. Never throws.
+async function notify(to,title,body){
+  try{
+    if(!auth.currentUser||!isAdminUid(auth.currentUser.uid))return'fail';
+    const token=await auth.currentUser.getIdToken();
+    const r=await fetch(NOTIFY_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token,to,title,body})});
+    const j=await r.json();
+    if(!j.ok){console.error('notify',j);return'fail'}
+    return/"errors"/.test(j.res||'')?'nodevice':'sent';
+  }catch(x){console.error('notify',x);return'fail'}
+}
+const notifyMsg=r=>r==='sent'?'\nوصل إشعار للطالب ✓':r==='nodevice'?'\n(الطالب لسه مفعلش الإشعارات على موبايله)':'\n(الإشعار متبعتش)';
 const opts=(list,sel)=>list.map(x=>{const[v,l]=Array.isArray(x)?x:[x,x];return`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(l)}</option>`}).join('');
 // every table gets a serial-number column (م) as its FIRST column; tableNS = same table without it (key/value, editable and totals tables)
 const table=(head,rows,o)=>{const sn=!(o&&o.noSerial);return rows.length?`<div class="tw"><table><thead><tr>${sn?'<th>م</th>':''}${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr>${sn?`<td class="sn" style="width:1%;white-space:nowrap;text-align:center">${i+1}</td>`:''}${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<p>لا توجد بيانات.</p>'};
@@ -204,7 +218,7 @@ function adminDutyForm(sid,month,cur,rots){
       if(new Set(rows.map(x=>x.date)).size!==rows.length)return alert('لا يمكن تكرار التاريخ.');
       if(rows.length===4){const e=checkDuties(group,rows,month);if(e&&!confirm(e+'\nده مخالف للقواعد. تحفظيها برضه؟'))return}
       const duties=rows.slice().sort((a,b)=>a.date.localeCompare(b.date));
-      await db.collection('duties').doc(sid+'_'+month).set({sid,month,group,duties});rows=duties;alert('تم الحفظ ✓');draw()},'p')}</div>`};
+      await db.collection('duties').doc(sid+'_'+month).set({sid,month,group,duties});rows=duties;alert('تم الحفظ ✓'+notifyMsg(await notify(sid,'تحديث في نبطشياتك','قام المسئول بتعديل نبطشياتك لشهر '+month+'. افتح البرنامج للتفاصيل.')));draw()},'p')}</div>`};
   draw();
 }
 /* ---------- student ---------- */
@@ -641,6 +655,8 @@ async function edit(student,pre,regId){
   if(student){const fresh=await one('students',student.id);if(fresh){Object.assign(student,fresh)}}
   const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,months:12,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active',...(pre||{})};
   if(student)s.months=durOf(s);
+  const pickF=x=>JSON.stringify({name:x.name,fp:x.fp,phone:x.phone,ex:x.extraPhones||[],address:x.address,uni:x.uni,system:x.system,year:x.year,months:x.months,start:x.start,end:x.end,fee:x.fee,status:x.status,rotations:x.rotations||[],pays:x.pays||{},suspended:!!x.suspended});
+  const orig0=student?pickF(s):'';
   const month=nextMonth();
   const note=student?await one('notes',s.id):null;
   const mab={};if(student)(await all(db.collection('absences').where('sid','==',s.id))).filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
@@ -680,6 +696,10 @@ async function edit(student,pre,regId){
     let msg='تم الحفظ ✓';
     if(s.fp&&s.loginFp!==s.fp){try{const np=await makeAccount(s);if(np)msg+='\nتم عمل حساب للطالب. اكتب البيانات دي وابعتها له:\nاليوزر: '+s.fp+'\nكلمة السر: '+np}catch(x){msg+='\nلكن الحساب متعملش ('+(x.code||x.message)+'). احفظ الطالب تاني عشان يتعمل.'}}
     if(regId&&!student){try{await db.collection('registrations').doc(regId).delete();REGN=Math.max(0,REGN-1)}catch(x){console.error(x)}}
+    if(student&&orig0!==pickF(s)){const o=JSON.parse(orig0),n=JSON.parse(pickF(s)),w=[];
+      if(JSON.stringify(o.pays)!==JSON.stringify(n.pays))w.push('الإيصالات');if(JSON.stringify(o.rotations)!==JSON.stringify(n.rotations))w.push('الروتيشنات');
+      if(o.start!==n.start||o.end!==n.end||o.months!==n.months)w.push('مواعيد التدريب');if(o.status!==n.status)w.push('حالتك');
+      msg+=notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث '+(w.length?w.join(' و'):'بياناتك')+'. افتح البرنامج للتفاصيل.'))}
     alert(msg);return true};
   const saveAbs=async()=>{
     read();const b=db.batch(),n=v=>v===''||v==null?null:+v;
@@ -687,7 +707,7 @@ async function edit(student,pre,regId){
       if([am,duty].some(x=>x!==null&&(!Number.isInteger(x)||x<0)))return alert('الغياب لازم يكون رقم صحيح من صفر فأكثر (شهر '+m+').');
       const ref=db.collection('absences').doc(s.id+'_m_'+m);
       if(am===null&&duty===null)b.delete(ref);else b.set(ref,{sid:s.id,month:m,monthly:true,am:am||0,duty:duty||0})}
-    await b.commit();alert('تم حفظ الغياب الشهري ✓')};
+    await b.commit();alert('تم حفظ الغياب الشهري ✓'+notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث الغياب الشهري. افتح البرنامج للتفاصيل.')))};
   const toggleSusp=async()=>{
     const v=!s.suspended;if(v&&!confirm('إيقاف حساب '+s.name+'؟ مش هيقدر يدخل لحد ما تشغليه.'))return;
     const ls=await all(db.collection('logins').where('sid','==',s.id));
@@ -1078,7 +1098,7 @@ function convert(o){
     if(isAdmin){
       const t=el('textarea','width:100%;box-sizing:border-box;margin-top:8px;min-height:60px');t.placeholder='اكتب الرد هنا';t.value=m.reply||'';
       const ok=el('button',B+'background:#2b8a3e;margin-top:6px',m.reply?'تعديل الرد':'إرسال الرد');
-      ok.onclick=async()=>{const v=t.value.trim();if(!v)return alert('اكتب الرد.');try{await col().doc(m.id).update({reply:v,seen:false})}catch(x){alert('متبعتش: '+(x.code||x.message))}};
+      ok.onclick=async()=>{const v=t.value.trim();if(!v)return alert('اكتب الرد.');try{await col().doc(m.id).update({reply:v,seen:false})}catch(x){return alert('متبعتش: '+(x.code||x.message))}alert('اتبعت الرد'+notifyMsg(await notify(m.sid,'رد من الإدارة','وصلك رد على رسالتك. افتح البرنامج لقراءته.')))};
       const del=el('button',B+'background:#c92a2a;margin:6px 6px 0','حذف');
       del.onclick=async()=>{if(confirm('حذف الرسالة؟'))try{await col().doc(m.id).delete()}catch(x){alert('متحذفتش: '+(x.code||x.message))}};
       d.append(t,ok,del);
@@ -1157,7 +1177,7 @@ function convert(o){
       const t=el('textarea','width:100%;box-sizing:border-box;min-height:110px');t.placeholder='اكتب التعليمات هنا';
       const s=el('button',B+'background:#2b8a3e;margin-top:8px','إرسال لكل الطلاب');
       s.onclick=async()=>{const v=t.value.trim();if(!v)return alert('اكتب التعليمات الأول.');if(!confirm('هتظهر لكل الطلاب. ترسل؟'))return;s.disabled=true;
-        try{await col().add({text:v,created:firebase.firestore.FieldValue.serverTimestamp()});t.value='';alert('اتبعتت ✓')}catch(e){alert('متبعتتش: '+(e.code||e.message))}
+        try{await col().add({text:v,created:firebase.firestore.FieldValue.serverTimestamp()});t.value='';const r=await notify('all','تعليمات من الإدارة',v);alert('اتبعتت ✓'+(r==='sent'?'\nوصل إشعار للأطباء اللي مفعلين الإشعارات ✓':r==='nodevice'?'\n(مفيش طبيب مفعل الإشعارات لسه)':'\n(الإشعار متبعتش على الموبايلات، بس التعليمات ظاهرة جوه البرنامج)'))}catch(e){alert('متبعتتش: '+(e.code||e.message))}
         s.disabled=false};
       c.append(t,s);
     }
