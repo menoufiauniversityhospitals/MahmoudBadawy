@@ -531,7 +531,7 @@ function buildAllDetails(E,list,A,D,N){
   [6,34,13,34,16,22,15,15,14].forEach((w,i)=>ix.getColumn(i+1).width=w);
   ix.mergeCells('A1:I1');const t1=ix.getCell('A1');t1.value='كشف أطباء الامتياز';t1.font=F({size:18,bold:true,color:{argb:XC.white}});t1.fill=fill(XC.dark);t1.alignment={horizontal:'center',vertical:'middle'};ix.getRow(1).height=34;
   ix.mergeCells('A2:I2');const t2=ix.getCell('A2');
-  t2.value='تاريخ التصدير: '+dmy(today())+'   |   العدد: '+list.length+STATUS.filter(x=>cnt[x[0]]).map(x=>'   |   '+x[1]+': '+cnt[x[0]]).join('');
+  t2.value='تاريخ التصدير: '+dmy(today())+'   |   العدد (النشط): '+(cnt.active||0)+STATUS.filter(x=>x[0]!=='active'&&cnt[x[0]]).map(x=>'   |   '+x[1]+': '+cnt[x[0]]).join('');
   t2.font=F({bold:true,color:{argb:'FF14262B'}});t2.fill=fill(XC.light);t2.alignment={horizontal:'center',vertical:'middle'};ix.getRow(2).height=24;
   ix.getRow(3).height=6;
   const hr=ix.getRow(4);hr.values=head;hr.height=26;
@@ -615,6 +615,28 @@ function students(mode,pre){
   $('q').oninput=draw;$('ev').onchange=$('su').onchange=$('mi').onchange=draw;
   if(pre&&pre.mi)$('mi').value=pre.mi;draw();
 }
+// formatting for the student page (scoped to #m.stp, so no other page is affected)
+if(!document.getElementById('stpcss')){const st=document.createElement('style');st.id='stpcss';st.textContent=`.stp .c{background:#fff;border:1px solid #d5e0e3;border-radius:14px;padding:14px;margin:0 0 16px;box-shadow:0 1px 4px #0b728514;overflow:hidden}
+.stp .c>h2{margin:-14px -14px 14px;padding:11px 16px;background:linear-gradient(90deg,#0b7285,#3b9db0);color:#fff;font-size:17px;border-radius:0}
+.stp .fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px 16px;align-items:end;margin-bottom:12px}
+.stp label{display:flex;flex-direction:column;gap:5px;font-weight:bold;font-size:13px;color:#2f5560}
+.stp label input,.stp label select,.stp label textarea{width:100%;box-sizing:border-box}
+.stp input,.stp select,.stp textarea{padding:8px 10px;border:1px solid #b8c4c8;border-radius:8px;font-size:14px;background:#fff;font-family:inherit}
+.stp input:focus,.stp select:focus,.stp textarea:focus{outline:2px solid #3b9db0;border-color:#3b9db0}
+.stp textarea{min-height:80px;resize:vertical}
+.stp .row{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:8px 0}
+.stp .fgrid.row{display:grid}
+.stp .fgrid>button{justify-self:start;min-width:44px}
+.stp button{border-radius:8px;padding:8px 16px;font-weight:bold;cursor:pointer}
+.stp .tw{overflow-x:auto;border:1px solid #d5e0e3;border-radius:10px;margin:8px 0}
+.stp table{width:100%;border-collapse:collapse}
+.stp th{background:#0b7285;color:#fff;padding:9px 8px;font-size:13px;white-space:nowrap;border:1px solid #0b7285}
+.stp td{padding:6px 8px;border:1px solid #e1e8ea;text-align:center;vertical-align:middle}
+.stp tbody tr:nth-child(even){background:#f6f9fa}
+.stp td input{text-align:center}
+.stp .bdg{display:inline-block;margin-right:8px;padding:2px 12px;border-radius:12px;font-size:13px;font-weight:bold;background:#fff;vertical-align:middle}
+.stp .st-active{color:#2b8a3e}.stp .st-seconded{color:#1971c2}.stp .st-dropped{color:#c92a2a}.stp .st-evacuated{color:#495057}
+@media(max-width:600px){.stp .fgrid{grid-template-columns:1fr 1fr}.stp .c{padding:10px}.stp .c>h2{margin:-10px -10px 12px}}`;document.head.appendChild(st)}
 async function edit(student,pre,regId){
   if(student){const fresh=await one('students',student.id);if(fresh){Object.assign(student,fresh)}}
   const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,months:12,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active',...(pre||{})};
@@ -689,7 +711,7 @@ async function edit(student,pre,regId){
     if(busy)return alert('الشهر '+busy+' عليه إيصال تاني، مينفعش الوصل يغطيه.');
     ms.forEach(m=>delete s.pays[m]);nm.forEach(m=>{s.pays[m]=n>1?{receipt:p0.receipt,date:p0.date,amount:per,part:n}:{receipt:p0.receipt,date:p0.date,amount:per}});draw()};
   const draw=()=>{
-    page('st',()=>card(esc(s.name||'طالب جديد')+(s.suspended?' <span class="warn">(الحساب موقوف)</span>':''),`<div class="row">${F.map(([k,l,t])=>`<label>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(k==='extra'?(s.extraPhones||[]).join(' - '):s[k]||'')}"></label>`).join('')}
+    page('st',()=>card(esc(s.name||'طالب جديد')+(student?' <span class="bdg st-'+stOf(s)+'">'+stName(s)+'</span>':'')+(s.suspended?' <span class="warn" style="background:#fff;border-radius:10px;padding:1px 8px">(الحساب موقوف)</span>':''),`<div class="row fgrid">${F.map(([k,l,t])=>`<label>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(k==='extra'?(s.extraPhones||[]).join(' - '):s[k]||'')}"></label>`).join('')}
       <label>الجامعة<select id="f_uni">${opts(['',...new Set([...L.unis,s.uni].filter(Boolean))],s.uni)}</select></label>${btn('＋',addUni)}
       <label>النظام<select id="f_sys">${opts([['old','قديم'],['new','جديد']],s.system)}</select></label>
       <label>مدة التدريب<select id="f_dur">${opts(Array.from({length:24},(_,i)=>[String(i+1),(i+1)+' شهر']),String(s.months||12))}</select></label>
@@ -715,7 +737,7 @@ async function edit(student,pre,regId){
         ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>تقدر تعدل الشهر ورقم الوصل والتاريخ والمبلغ مباشرة في الجدول. لو الوصل بيغطي أكتر من شهر، تغيير رقمه أو تاريخه في شهر بيتغير في باقي شهوره. لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري بيتسجل تلقائيًا على شهور متتالية. ولو اخترت "أمر دفع" بيتسجل على فترة التدريب كلها بمبلغها كامل. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
-    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);
+    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
     // start date / duration -> end date automatically; for a NEW student the rotations are laid out automatically too (editable afterwards)
     [['f_start',1],['f_dur',1],['f_sys',0],['f_year',0],['first',0]].forEach(([id,syncEnd])=>{const el=$(id);if(el)el.onchange=()=>{
       if($('first'))firstRot=$('first').value;if(id==='f_sys'||id==='f_year')firstRot='';
