@@ -1050,3 +1050,59 @@ function convert(o){
     },e=>console.error('messages',e));
   });
 })();
+
+/* ---------- announcements: admin -> all interns ---------- */
+(()=>{
+  let off=null,btnEl=null,box=null,list=[],isAdmin=false,gen=0,key='';
+  const col=()=>db.collection('announcements');
+  const ms=m=>m.created?.toMillis?.()||0;
+  const el=(tag,css,text)=>{const e=document.createElement(tag);e.style.cssText=css||'';if(text!=null)e.textContent=text;return e};
+  const B='padding:9px 14px;border-radius:10px;border:0;color:#fff;font-weight:bold;cursor:pointer;';
+  const seen=()=>{try{return+localStorage.getItem(key)||0}catch(e){return 0}};
+  function label(){
+    const n=isAdmin?0:list.filter(m=>ms(m)>seen()).length;
+    btnEl.textContent=(isAdmin?'📢 تعليمات للطلاب':'📢 التعليمات')+(n?' ('+n+')':'');
+    btnEl.style.background=n?'#c92a2a':'#e67700';
+  }
+  function draw(){
+    const L=box.querySelector('#annList');L.textContent='';
+    if(!list.length)L.appendChild(el('p','','مفيش تعليمات.'));
+    list.forEach(m=>{
+      const d=el('div','border:1px solid #ddd;border-radius:10px;padding:10px;margin-top:10px');
+      d.appendChild(el('small','color:#777',m.created?.toDate?m.created.toDate().toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):''));
+      d.appendChild(el('div','white-space:pre-wrap;margin-top:4px',m.text));
+      if(isAdmin){const x=el('button',B+'background:#c92a2a;margin-top:6px','حذف');
+        x.onclick=async()=>{if(confirm('حذف التعليمات دي من عند كل الطلاب؟'))try{await col().doc(m.id).delete()}catch(e){alert('متحذفتش: '+(e.code||e.message))}};d.appendChild(x)}
+      L.appendChild(d);
+    });
+  }
+  function markSeen(){if(isAdmin||!list.length)return;try{localStorage.setItem(key,String(Math.max(...list.map(ms))))}catch(e){}label()}
+  function open_(){
+    box=el('div','position:fixed;inset:0;z-index:10000;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px');
+    const c=el('div','background:#fff;color:#14262b;border-radius:14px;padding:14px;width:100%;max-width:520px;max-height:88vh;overflow:auto;direction:rtl');
+    const x=el('button',B+'background:#868e96;float:left','إغلاق');x.onclick=()=>{box.remove();box=null};
+    c.append(x,el('h3','margin:6px 0 10px',isAdmin?'تعليمات لكل الطلاب':'التعليمات'));
+    if(isAdmin){
+      const t=el('textarea','width:100%;box-sizing:border-box;min-height:110px');t.placeholder='اكتب التعليمات هنا';
+      const s=el('button',B+'background:#2b8a3e;margin-top:8px','إرسال لكل الطلاب');
+      s.onclick=async()=>{const v=t.value.trim();if(!v)return alert('اكتب التعليمات الأول.');if(!confirm('هتظهر لكل الطلاب. ترسل؟'))return;s.disabled=true;
+        try{await col().add({text:v,created:firebase.firestore.FieldValue.serverTimestamp()});t.value='';alert('اتبعتت ✓')}catch(e){alert('متبعتتش: '+(e.code||e.message))}
+        s.disabled=false};
+      c.append(t,s);
+    }
+    const L=el('div');L.id='annList';c.appendChild(L);box.appendChild(c);document.body.appendChild(box);draw();markSeen();
+  }
+  auth.onAuthStateChanged(async user=>{
+    const g=++gen;
+    if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];
+    if(!user)return;
+    isAdmin=user.uid===ADMIN;key='annSeen_'+user.uid;
+    if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended)return}
+    btnEl=el('button',B+'position:fixed;right:12px;bottom:64px;z-index:9999;border-radius:24px;box-shadow:0 2px 8px #0004');
+    btnEl.onclick=open_;label();document.body.appendChild(btnEl);
+    off=col().onSnapshot(sn=>{
+      list=sn.docs.map(d=>({id:d.id,...d.data({serverTimestamps:'estimate'})})).sort((a,b)=>ms(b)-ms(a));
+      label();if(box){draw();markSeen()}
+    },e=>console.error('announcements',e));
+  });
+})();
