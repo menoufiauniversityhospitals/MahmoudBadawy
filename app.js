@@ -1,5 +1,7 @@
 const CFG={apiKey:"AIzaSyCEua64JroOpW_1zgdTte8HA_aYPRRtk9w",authDomain:"interns-program.firebaseapp.com",projectId:"interns-program",storageBucket:"interns-program.firebasestorage.app",messagingSenderId:"751304195248",appId:"1:751304195248:web:f89729f91dbfc3df688f75"};
-const ADMIN='mD6luyDxEaSn6baoBYNdHqa6gB12';
+const ADMINS=['mD6luyDxEaSn6baoBYNdHqa6gB12','Z5co1QTBOXQufTmJtUIIaZRUyuR2'];
+const ADMIN=ADMINS[0];   // main admin (kept for old references)
+const isAdminUid=u=>ADMINS.includes(u);
 firebase.initializeApp(CFG);
 const auth=firebase.auth(),db=firebase.firestore();
 // some networks stall the default streaming connection; let the SDK fall back
@@ -124,7 +126,7 @@ auth.onAuthStateChanged(async user=>{
   if(!user)return loginView();
   try{
     await syncTime(user.uid);
-    if(user.uid===ADMIN)return await adminStart();
+    if(isAdminUid(user.uid))return await adminStart();
     const l=await one('logins',user.uid);
     if(!l){await auth.signOut();return loginView('الحساب غير مفعل. كلم الأدمن.')}
     if(l.suspended){await auth.signOut();return loginView('الحساب موقوف. كلم الأدمن.')}
@@ -1039,7 +1041,7 @@ function convert(o){
     const g=++gen;
     if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];sid=null;
     if(!user)return;
-    isAdmin=user.uid===ADMIN;let q=col();
+    isAdmin=isAdminUid(user.uid);let q=col();
     if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended)return;sid=l.sid;q=q.where('sid','==',sid)}
     btnEl=el('button',B+'position:fixed;right:12px;bottom:12px;z-index:9999;border-radius:24px;box-shadow:0 2px 8px #0004');
     btnEl.onclick=open_;label();document.body.appendChild(btnEl);
@@ -1096,7 +1098,7 @@ function convert(o){
     const g=++gen;
     if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];
     if(!user)return;
-    isAdmin=user.uid===ADMIN;key='annSeen_'+user.uid;
+    isAdmin=isAdminUid(user.uid);key='annSeen_'+user.uid;
     if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended)return}
     btnEl=el('button',B+'position:fixed;right:12px;bottom:64px;z-index:9999;border-radius:24px;box-shadow:0 2px 8px #0004');
     btnEl.onclick=open_;label();document.body.appendChild(btnEl);
