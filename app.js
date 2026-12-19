@@ -511,43 +511,90 @@ async function exportStudents(list,ev){
   const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};X.utils.book_append_sheet(wb,ws,'الطلبة');
   X.writeFile(wb,'students-'+(ev||'current')+'-'+today()+'.xlsx');
 }
-// one workbook: first sheet = every student (all statuses), then one sheet of full details per student
+// ---- formatted "export everything" workbook (ExcelJS: colours, borders, frozen headers, links) ----
+let exlP=null;
+const loadExcelJS=()=>window.ExcelJS?Promise.resolve(window.ExcelJS):(exlP=exlP||new Promise((res,rej)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js';s.onload=()=>res(window.ExcelJS);s.onerror=()=>{exlP=null;rej(new Error('تعذر تحميل مكتبة الإكسيل، اتأكد من الإنترنت.'))};document.head.appendChild(s)}));
+const XC={dark:'FF0B7285',mid:'FF3B9DB0',light:'FFE3F2F5',zebra:'FFF6F9FA',line:'FFB8C4C8',white:'FFFFFFFF',link:'FF1864AB'};
+const XST={active:['FFD3F9D8','FF2B8A3E'],seconded:['FFD0EBFF','FF1971C2'],dropped:['FFFFE3E3','FFC92A2A'],evacuated:['FFE9ECEF','FF495057']};
+function buildAllDetails(E,list,A,D,N){
+  const wb=new E.Workbook();wb.creator='برنامج أطباء الامتياز';
+  const F=(o={})=>({name:'Arial',size:11,...o});
+  const bd={top:{style:'thin',color:{argb:XC.line}},left:{style:'thin',color:{argb:XC.line}},bottom:{style:'thin',color:{argb:XC.line}},right:{style:'thin',color:{argb:XC.line}}};
+  const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}});
+  const used=new Set(['كل الطلبة']);
+  const names=list.map((s,i)=>{const base=((i+1)+' '+(s.name||'طالب')).replace(/[\[\]:*?\/\\']/g,' ').replace(/\s+/g,' ').slice(0,31).trim();let n=base;for(let k=2;used.has(n);k++)n=base.slice(0,26)+' '+k;used.add(n);return n});
+  const page=(ws,land)=>{ws.pageSetup={paperSize:9,orientation:land?'landscape':'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}}};
+  // ----- sheet 1: every student -----
+  const cnt={};list.forEach(s=>{const k=stOf(s);cnt[k]=(cnt[k]||0)+1});
+  const ix=wb.addWorksheet('كل الطلبة',{views:[{rightToLeft:true,state:'frozen',ySplit:4}]});
+  const head=['م','اسم الطالب (اضغط لفتح صفحته)','رقم البصمة','الجامعة','الموبايل','الروتيشن الحالي','بداية الامتياز','نهاية الامتياز','حالة الطالب'];
+  [6,34,13,34,16,22,15,15,14].forEach((w,i)=>ix.getColumn(i+1).width=w);
+  ix.mergeCells('A1:I1');const t1=ix.getCell('A1');t1.value='كشف أطباء الامتياز';t1.font=F({size:18,bold:true,color:{argb:XC.white}});t1.fill=fill(XC.dark);t1.alignment={horizontal:'center',vertical:'middle'};ix.getRow(1).height=34;
+  ix.mergeCells('A2:I2');const t2=ix.getCell('A2');
+  t2.value='تاريخ التصدير: '+dmy(today())+'   |   العدد: '+list.length+STATUS.filter(x=>cnt[x[0]]).map(x=>'   |   '+x[1]+': '+cnt[x[0]]).join('');
+  t2.font=F({bold:true,color:{argb:'FF14262B'}});t2.fill=fill(XC.light);t2.alignment={horizontal:'center',vertical:'middle'};ix.getRow(2).height=24;
+  ix.getRow(3).height=6;
+  const hr=ix.getRow(4);hr.values=head;hr.height=26;
+  hr.eachCell(c=>{c.font=F({bold:true,color:{argb:XC.white}});c.fill=fill(XC.mid);c.alignment={horizontal:'center',vertical:'middle',wrapText:true};c.border=bd});
+  list.forEach((s,i)=>{
+    const r=ix.getRow(5+i);r.values=[i+1,s.name||'—',s.fp||'',s.uni||'',s.phone||'',curRotName(s),dmy(s.start),dmy(s.end),stName(s)];r.height=22;
+    r.eachCell({includeEmpty:true},(c,n)=>{if(n>9)return;c.font=F();c.border=bd;c.alignment={horizontal:n===2||n===4?'right':'center',vertical:'middle',wrapText:true};if(i%2)c.fill=fill(XC.zebra)});
+    [3,5].forEach(n=>{r.getCell(n).numFmt='@'});
+    const nm=r.getCell(2);nm.value={text:s.name||'—',hyperlink:"#'"+names[i]+"'!A1"};nm.font=F({color:{argb:XC.link},underline:true});
+    const st=XST[stOf(s)]||XST.active,sc=r.getCell(9);sc.fill=fill(st[0]);sc.font=F({bold:true,color:{argb:st[1]}});
+  });
+  ix.autoFilter={from:{row:4,column:1},to:{row:4+list.length,column:9}};page(ix,true);
+  ix.properties.tabColor={argb:XC.dark};
+  // ----- one sheet per student -----
+  list.forEach((s,i)=>{
+    const ws=wb.addWorksheet(names[i],{views:[{rightToLeft:true}]});
+    [26,30,24,30].forEach((w,k)=>ws.getColumn(k+1).width=w);
+    ws.properties.tabColor={argb:(XST[stOf(s)]||XST.active)[1]};
+    const back=ws.getCell('A1');back.value={text:'← رجوع لكشف الأسماء',hyperlink:"#'كل الطلبة'!A1"};back.font=F({color:{argb:XC.link},underline:true,bold:true});
+    let n=2;
+    ws.mergeCells('A2:D2');const tt=ws.getCell('A2');tt.value=s.name||'طالب';tt.font=F({size:16,bold:true,color:{argb:XC.white}});tt.fill=fill(XC.dark);tt.alignment={horizontal:'center',vertical:'middle'};ws.getRow(2).height=32;
+    const st=XST[stOf(s)]||XST.active;
+    ws.mergeCells('A3:D3');const sb=ws.getCell('A3');sb.value='الحالة: '+stName(s);sb.font=F({bold:true,color:{argb:st[1]}});sb.fill=fill(st[0]);sb.alignment={horizontal:'center',vertical:'middle'};ws.getRow(3).height=22;
+    n=4;
+    const bar=title=>{n+=1;ws.mergeCells(n,1,n,4);const c=ws.getCell(n,1);c.value=title;c.font=F({size:12,bold:true,color:{argb:XC.white}});c.fill=fill(XC.mid);c.alignment={horizontal:'right',vertical:'middle',indent:1};ws.getRow(n).height=24};
+    const kv=(k,v,fmt)=>{n+=1;const a=ws.getCell(n,1),b=ws.getCell(n,2);a.value=k;a.font=F({bold:true});a.fill=fill(XC.light);a.border=bd;a.alignment={horizontal:'right',vertical:'middle',indent:1};
+      ws.mergeCells(n,2,n,4);b.value=v;b.font=F();b.alignment={horizontal:'right',vertical:'middle',wrapText:true,indent:1};if(fmt)b.numFmt=fmt;
+      for(let c=2;c<=4;c++)ws.getCell(n,c).border=bd;
+      const len=String(v??'').length;ws.getRow(n).height=len>70?Math.min(150,20*Math.ceil(len/70)):21};
+    const th=cols=>{n+=1;cols.forEach((h,k)=>{const c=ws.getCell(n,k+1);c.value=h;c.font=F({bold:true,color:{argb:XC.white}});c.fill=fill(XC.dark);c.border=bd;c.alignment={horizontal:'center',vertical:'middle',wrapText:true}});ws.getRow(n).height=22};
+    const tr=(vals,k,fmts)=>{n+=1;vals.forEach((v,j)=>{const c=ws.getCell(n,j+1);c.value=v;c.font=F();c.border=bd;c.alignment={horizontal:'center',vertical:'middle',wrapText:true};if(k%2)c.fill=fill(XC.zebra);if(fmts&&fmts[j])c.numFmt=fmts[j]})};
+    const none=()=>{n+=1;ws.mergeCells(n,1,n,4);const c=ws.getCell(n,1);c.value='لا يوجد';c.font=F({italic:true,color:{argb:'FF868E96'}});c.alignment={horizontal:'center'}};
+    const sec=(title,cols,rows,fmts)=>{n+=1;bar(title);if(!rows.length)return none();th(cols);rows.forEach((r,k)=>tr(r,k,fmts))};
+    bar('بيانات الطالب');
+    kv('الاسم',s.name||'');kv('رقم البصمة',s.fp||'','@');kv('الموبايل',s.phone||'','@');kv('موبايلات إضافية',(s.extraPhones||[]).join(' - '),'@');kv('الإيميل',s.mail||'');kv('العنوان',s.address||'');kv('الجامعة',s.uni||'');
+    kv('النظام',s.system==='new'?'جديد — السنة '+(s.year||1):'قديم');kv('مدة التدريب',durOf(s)+' شهر');kv('بداية التدريب',dmy(s.start));kv('نهاية التدريب',dmy(s.end));
+    if(s.fee)kv('المبلغ الشهري',+s.fee||0,'#,##0');
+    kv('ملحوظات',N[s.id]||'');
+    sec('الروتيشنات',['الروتيشن','من','إلى'],(s.rotations||[]).map(r=>[r.name||'',dmy(r.start),dmy(r.end)]));
+    const pays=Object.entries(s.pays||{}).sort();
+    sec('المدفوعات',['الشهر','رقم الوصل','التاريخ','المبلغ'],pays.map(([m,p])=>[m,String(p.receipt||''),dmy(p.date),+p.amount||0]),[null,'@',null,'#,##0.##']);
+    if(pays.length){n+=1;const tot=Math.round(pays.reduce((t,[,p])=>t+(+p.amount||0),0)*100)/100;ws.mergeCells(n,1,n,3);const a=ws.getCell(n,1);a.value='الإجمالي';a.font=F({bold:true});a.fill=fill(XC.light);a.alignment={horizontal:'center'};
+      const b=ws.getCell(n,4);b.value=tot;b.numFmt='#,##0.##';b.font=F({bold:true});b.fill=fill(XC.light);b.alignment={horizontal:'center'};for(let c=1;c<=4;c++)ws.getCell(n,c).border=bd}
+    const ab=A[s.id]||[];
+    sec('الغياب الشهري',['الشهر','غياب صباحي','غياب نبطشيات'],ab.filter(x=>x.monthly).sort((a,b)=>a.month.localeCompare(b.month)).map(x=>[x.month,+x.am||0,+x.duty||0]));
+    sec('أيام الغياب',['التاريخ','النوع'],ab.filter(x=>!x.monthly&&x.date).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي']));
+    sec('النبطشيات',['التاريخ','النوع','الروتيشن','مجموعة الصباحي'],(D[s.id]||[]).flatMap(d=>(d.duties||[]).filter(x=>x.date).map(x=>({...x,g:d.group}))).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.type==='mid'?'ميد':'مبيت',rotAt(s.rotations,x.date),x.g==='tue'?'الثلاثاء والأربعاء والخميس':'السبت والأحد والاثنين']));
+    page(ws,false);
+  });
+  return wb;
+}
+// one workbook: first sheet = every student (all statuses), then one formatted sheet of full details per student
 async function exportAllDetails(){
   if(!S.length)return alert('مفيش طلبة.');
   try{
-    const[X,abs,dut,nts]=await Promise.all([loadXLSX(),all(db.collection('absences')),all(db.collection('duties')),all(db.collection('notes'))]);
+    const[E,abs,dut,nts]=await Promise.all([loadExcelJS(),all(db.collection('absences')),all(db.collection('duties')),all(db.collection('notes'))]);
     const N=Object.fromEntries(nts.map(x=>[x.id,x.text||'']));
     const A={},D={};abs.forEach(x=>(A[x.sid]=A[x.sid]||[]).push(x));dut.forEach(x=>(D[x.sid]=D[x.sid]||[]).push(x));
     const rank=s=>STATUS.findIndex(x=>x[0]===stOf(s));
     const list=S.slice().sort((a,b)=>rank(a)-rank(b)||(a.name||'').localeCompare(b.name||'','ar'));
-    const used=new Set(['كل الطلبة']);
-    const names=list.map((s,i)=>{const base=((i+1)+' '+(s.name||'طالب')).replace(/[\[\]:*?\/\\']/g,' ').replace(/\s+/g,' ').slice(0,31).trim();let n=base;for(let k=2;used.has(n);k++)n=base.slice(0,26)+' '+k;used.add(n);return n});
-    const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
-    const link=(ws,addr,sheet)=>{if(ws[addr])ws[addr].l={Target:"#'"+sheet+"'!A1"}};
-    const idx=X.utils.aoa_to_sheet([['م','اسم الطالب (اضغط لفتح صفحته)','رقم البصمة','الجامعة','الموبايل','الروتيشن الحالي','بداية الامتياز','نهاية الامتياز','حالة الطالب'],
-      ...list.map((s,i)=>[i+1,s.name||'—',s.fp||'',s.uni||'',s.phone||'',curRotName(s),dmy(s.start),dmy(s.end),stName(s)])]);
-    idx['!cols']=[6,34,12,34,15,22,15,15,13].map(wch=>({wch}));
-    idx['!autofilter']={ref:idx['!ref']};
-    list.forEach((s,i)=>link(idx,'B'+(i+2),names[i]));
-    X.utils.book_append_sheet(wb,idx,'كل الطلبة');
-    list.forEach((s,i)=>{
-      const R2=[['← رجوع لكشف الأسماء'],[],['بيانات الطالب'],
-        ['الاسم',s.name||''],['رقم البصمة',s.fp||''],['الموبايل',s.phone||''],['موبايلات إضافية',(s.extraPhones||[]).join(' - ')],['الإيميل',s.mail||''],['العنوان',s.address||''],['الجامعة',s.uni||''],
-        ['النظام',s.system==='new'?'جديد — السنة '+(s.year||1):'قديم'],['مدة التدريب',durOf(s)+' شهر'],['بداية التدريب',dmy(s.start)],['نهاية التدريب',dmy(s.end)],['المبلغ الشهري',+s.fee||''],['الحالة',stName(s)],['ملحوظات',N[s.id]||'']];
-      const sec=(title,head,rows)=>{R2.push([],[title]);if(rows.length)R2.push(head,...rows);else R2.push(['لا يوجد'])};
-      sec('الروتيشنات',['الروتيشن','من','إلى'],(s.rotations||[]).map(r=>[r.name||'',dmy(r.start),dmy(r.end)]));
-      const pays=Object.entries(s.pays||{}).sort();
-      sec('المدفوعات',['الشهر','رقم الوصل','التاريخ','المبلغ'],pays.map(([m,p])=>[m,p.receipt||'',dmy(p.date),+p.amount||0]));
-      if(pays.length)R2.push(['الإجمالي','','',Math.round(pays.reduce((t,[,p])=>t+(+p.amount||0),0)*100)/100]);
-      const ab=A[s.id]||[];
-      sec('الغياب الشهري',['الشهر','غياب صباحي','غياب نبطشيات'],ab.filter(x=>x.monthly).sort((a,b)=>a.month.localeCompare(b.month)).map(x=>[x.month,+x.am||0,+x.duty||0]));
-      sec('أيام الغياب',['التاريخ','النوع'],ab.filter(x=>!x.monthly&&x.date).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي']));
-      sec('النبطشيات',['التاريخ','النوع','الروتيشن','مجموعة الصباحي'],(D[s.id]||[]).flatMap(d=>(d.duties||[]).filter(x=>x.date).map(x=>({...x,g:d.group}))).sort((a,b)=>a.date.localeCompare(b.date)).map(x=>[dmy(x.date),x.type==='mid'?'ميد':'مبيت',rotAt(s.rotations,x.date),x.g==='tue'?'الثلاثاء والأربعاء والخميس':'السبت والأحد والاثنين']));
-      const ws=X.utils.aoa_to_sheet(R2);
-      ws['!cols']=[24,34,24,28].map(wch=>({wch}));
-      link(ws,'A1','كل الطلبة');
-      X.utils.book_append_sheet(wb,ws,names[i])});
-    X.writeFile(wb,'all-students-'+today()+'.xlsx',{compression:true});
+    const buf=await buildAllDetails(E,list,A,D,N).xlsx.writeBuffer();
+    const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    const a=document.createElement('a');a.href=url;a.download='all-students-'+today()+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
   }catch(x){console.error(x);alert('الملف متعملش: '+(x.message||x))}
 }
 function students(mode,pre){
