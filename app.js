@@ -662,7 +662,7 @@ async function edit(student,pre,regId){
   const month=nextMonth();
   const note=student?await one('notes',s.id):null;
   const mab={};if(student)(await all(db.collection('absences').where('sid','==',s.id))).filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
-  const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['extra','موبايلات إضافية'],['mail','الإيميل (إجباري)','email'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
+  const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['extra','موبايلات إضافية'],['mail','الإيميل (اختياري)','email'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
   // the payments table is editable: fold its inputs (data-k = the month a row was drawn with) back into s.pays
   let payConflict='';
   const readPays=()=>{
@@ -689,7 +689,7 @@ async function edit(student,pre,regId){
     document.querySelectorAll('.ma').forEach(i=>{const m=i.dataset.m;(mab[m]=mab[m]||{})[i.dataset.k]=i.value});readPays()};
   const save=async()=>{
     read();if(payConflict)return;if(!s.name)return alert('اكتب الاسم.');
-    if(!isMail(s.mail))return alert('الإيميل إجباري. اكتب إيميل الطالب بشكل صحيح.');
+    if(s.mail&&!isMail(s.mail))return alert('الإيميل مكتوب بشكل غلط. صححه أو سيبه فاضي.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
     for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m,allowPart:true});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
     await syncSuspend(s);
