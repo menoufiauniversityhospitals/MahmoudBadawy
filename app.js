@@ -784,7 +784,7 @@ async function edit(student,pre,regId){
       if([am,duty].some(x=>x!==null&&(!Number.isInteger(x)||x<0)))return alert('الغياب لازم يكون رقم صحيح من صفر فأكثر (شهر '+m+').');
       const ref=db.collection('absences').doc(s.id+'_m_'+m);
       if(am===null&&duty===null)b.delete(ref);else b.set(ref,{sid:s.id,month:m,monthly:true,am:am||0,duty:duty||0})}
-    await b.commit();alert('تم حفظ الغياب الشهري ✓'+notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث الغياب الشهري. افتح البرنامج للتفاصيل.')))};
+    await b.commit();absNow();alert('تم حفظ الغياب الشهري ✓'+notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث الغياب الشهري. افتح البرنامج للتفاصيل.')))};
   const toggleSusp=async()=>{
     const v=!s.suspended;if(v&&!confirm('إيقاف حساب '+s.name+'؟ مش هيقدر يدخل لحد ما تشغليه.'))return;
     const ls=await all(db.collection('logins').where('sid','==',s.id));
@@ -881,7 +881,7 @@ function requests(){
 }
 async function absences(month=thisMonth()){
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
-  page('abs',()=>card('تسجيل غياب',`<div class="row"><label>بحث بالاسم أو البصمة<input id="asq" placeholder="اسم أو بصمة"></label><label>الطالب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;await db.collection('absences').doc(s.id+'_'+date+'_'+kind).set({sid:s.id,date,kind});await absences(date.slice(0,7))},'p')}</div>`)
+  page('abs',()=>card('تسجيل غياب',`<div class="row"><label>بحث بالاسم أو البصمة<input id="asq" placeholder="اسم أو بصمة"></label><label>الطالب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;await db.collection('absences').doc(s.id+'_'+date+'_'+kind).set({sid:s.id,date,kind});absNow();await absences(date.slice(0,7))},'p')}</div>`)
   +card('حساب الغياب من تقرير البصمة (Excel)','<p>ارفعي تقرير البصمة (xlsx أو xls أو csv) والبرنامج يحسب الغياب الصباحي والنبطشيات من جدول كل طالب. هتشوفي النتيجة وتراجعيها قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls,.csv"><div id="fpbox"></div>')
   +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label><label class="noprint">بحث بالاسم أو رقم البصمة<input id="aq" placeholder="اسم أو بصمة"></label><div id="abtbl">`+table(['الطالب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await absences(month)},'d')]))+'</div>'+exportBar()));
   $('mo').onchange=e=>absences(e.target.value);
@@ -997,6 +997,7 @@ async function fpStart(file){
       if($('fc_sync').checked){const cnt={};[...keep.values()].forEach(x=>{const k=x.sid+'|'+x.date.slice(0,7);(cnt[k]=cnt[k]||{am:0,duty:0})[x.kind==='duty'?'duty':'am']++});
         computed.forEach(k=>{const[sid,m]=k.split('|'),c=cnt[k]||{am:0,duty:0};ops.push({ref:db.collection('absences').doc(sid+'_m_'+m),data:{sid,month:m,monthly:true,am:c.am,duty:c.duty}})})}
       for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(o=>o.del?b.delete(o.ref):b.set(o.ref,o.data));await b.commit()}
+      absNow();
       alert('تم الحفظ ✓');await absences(months[months.length-1])};
     const sum={};result.forEach(r=>{(sum[r.sid]=sum[r.sid]||{name:r.name,am:0,duty:0})[r.kind==='duty'?'duty':'am']++});
     $('fpout').innerHTML=`<p>الفترة: ${dmy(from)} ← ${dmy(to)} · بصمات مقروءة: ${n} · طلبة محسوبين: ${sids.size}</p>`+warns
@@ -1476,6 +1477,16 @@ async function sendAuto(doc,title,items){
   for(const[text,ids]of Object.entries(push))for(let i=0;i<ids.length;i+=100)await notify(ids.slice(i,i+100),title,text.slice(0,200));
   return n;
 }
+// once per rotation, and again only if the excess grows
+async function absCheck(month){
+  const active=activeOnly(),lo=active.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
+  const[mon,daily]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
+  return sendAuto('auto_abs','تنبيه غياب',absOver(active,month,mon,daily).map(o=>({key:o.s.id+'_'+o.label+'_'+o.excess,sid:o.s.id,text:'تنبيه: غيابك في '+o.label+' وصل '+(o.am+o.duty)+' أيام، والحد المسموح '+o.limit+'. برجاء مراجعة الإدارة.'})));
+}
+// right after the admin saves any absence (does not delay the save)
+function absNow(){
+  setTimeout(async()=>{try{let n=0;for(const m of[addMonth(thisMonth(),-1),thisMonth()])n+=await absCheck(m);if(n)alert('اتبعت تنبيه غياب لـ '+n+' ✓')}catch(e){console.error('abs',e)}},500);
+}
 async function autoMessages(){
   await syncTime(auth.currentUser.uid).catch(()=>{});
   const day=today(),month=thisMonth(),active=activeOnly();let n=0;
@@ -1485,9 +1496,7 @@ async function autoMessages(){
   // 2) a rotation that started during the last 7 days
   const from=new Date(Date.parse(day)-6*864e5).toISOString().slice(0,10);
   n+=await sendAuto('auto_rot','روتيشن جديد',active.flatMap(s=>(s.rotations||[]).filter(r=>r.start>=from&&r.start<=day).map(r=>({key:s.id+'_'+r.start,sid:s.id,text:'بدأ روتيشن '+r.name+' من '+dmy(r.start)+' إلى '+dmy(r.end)+'. بالتوفيق.'}))));
-  // 3) absence over the limit: once, and again only if the excess grows
-  const lo=active.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
-  const[mon,daily]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
-  n+=await sendAuto('auto_abs','تنبيه غياب',absOver(active,month,mon,daily).map(o=>({key:o.s.id+'_'+o.label+'_'+o.excess,sid:o.s.id,text:'تنبيه: غيابك في '+o.label+' وصل '+(o.am+o.duty)+' أيام، والحد المسموح '+o.limit+'. برجاء مراجعة الإدارة.'})));
+  // 3) absence over the limit
+  n+=await absCheck(month);
   if(n)alert('اتبعتت '+n+' رسالة تلقائية للطلاب ✓');
 }
