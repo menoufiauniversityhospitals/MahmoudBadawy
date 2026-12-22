@@ -443,7 +443,7 @@ async function auditView(){
 }
 /* ---------- full backup ---------- */
 async function backup(){
-  const names=['students','meta','notes','requests','registrations','duties','absences','messages','announcements','fpmap','logins','audit'],data={},failed=[];
+  const names=['students','meta','notes','requests','registrations','duties','absences','messages','announcements','fpmap','logins','audit','swaps'],data={},failed=[];
   for(const n of names)try{data[n]=await all(db.collection(n))}catch(e){failed.push(n)}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.download='backup-'+today()+'.json';
   document.body.appendChild(a);a.click();a.remove();
@@ -1351,3 +1351,94 @@ function topBar(){let b=document.getElementById('topbar');if(!b){b=document.crea
 
 // stop the live admin listeners when the admin signs out
 auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});liveOff=[]}});
+
+/* ---------- duty change requests: intern asks, admin approves ---------- */
+(()=>{
+  let off=null,btnEl=null,box=null,list=[],sid=null,isAdmin=false,gen=0,body=null,mine=[];
+  const col=()=>db.collection('swaps');
+  const el=(tag,css,text)=>{const e=document.createElement(tag);e.style.cssText=css||'';if(text!=null)e.textContent=text;return e};
+  const B='padding:9px 14px;border-radius:10px;border:0;color:#fff;font-weight:bold;cursor:pointer;';
+  const F='width:100%;box-sizing:border-box;margin-top:8px;padding:8px';
+  const ST={pending:'⏳ مستني الرد',yes:'✔ اتوافق عليه',no:'✖ اترفض'};
+  // the new list of duties after the change; throws an Arabic reason if it is not allowed
+  function moved(d,from,to){
+    if(!d.duties.some(x=>x.date===from))throw new Error('النبطشية القديمة مش موجودة.');
+    if(from<today())throw new Error('النبطشية دي تاريخها فات.');
+    if(to<today())throw new Error('اليوم الجديد فات.');
+    const n=d.duties.map(x=>x.date===from?{...x,date:to}:x),err=checkDuties(d.group,n,d.month);
+    if(err)throw new Error(err);return n;
+  }
+  async function approve(r){
+    const ref=db.collection('duties').doc(r.sid+'_'+r.month);
+    await db.runTransaction(async t=>{
+      const d=await t.get(ref);if(!d.exists)throw new Error('مفيش نبطشيات للشهر ده.');
+      t.update(ref,{duties:moved(d.data(),r.from,r.to)});t.update(col().doc(r.id),{status:'yes'});
+    });
+  }
+  function item(r){
+    const d=el('div','border:1px solid #ddd;border-radius:10px;padding:10px;margin-top:10px');
+    const s=isAdmin?S.find(x=>x.id===r.sid):null;
+    if(isAdmin)d.appendChild(el('b','display:block',s?s.name+(s.fp?' - بصمة '+s.fp:''):'طالب'));
+    d.appendChild(el('div','','من '+dmy(r.from)+' إلى '+dmy(r.to)));
+    d.appendChild(el('div','white-space:pre-wrap;color:#555','السبب: '+r.why));
+    d.appendChild(el('small','color:#777',ST[r.status]+(r.note?' - '+r.note:'')));
+    if(isAdmin&&r.status==='pending'){
+      const act=async(yes,b)=>{
+        let note='';if(!yes){note=prompt('سبب الرفض:');if(!note)return}
+        b.disabled=true;
+        try{yes?await approve(r):await col().doc(r.id).update({status:'no',note})}catch(e){b.disabled=false;return alert('متنفذش: '+(e.code||e.message))}
+        audit(yes?'موافقة تبديل نبطشية':'رفض تبديل نبطشية',s||{id:r.sid},r.from+' ← '+r.to);
+        alert('تم ✓'+notifyMsg(await notify(r.sid,'طلب تبديل النبطشية',yes?'تمت الموافقة على طلبك.':'تم رفض طلبك. افتح البرنامج لمعرفة السبب.')));
+      };
+      const y=el('button',B+'background:#2b8a3e;margin-top:6px','موافقة'),n=el('button',B+'background:#c92a2a;margin:6px 6px 0','رفض');
+      y.onclick=()=>act(true,y);n.onclick=()=>act(false,n);d.append(y,n);
+    }
+    return d;
+  }
+  function draw(){
+    body.textContent='';
+    if(!list.length)body.appendChild(el('p','','مفيش طلبات.'));
+    [...list].sort((a,b)=>(b.status==='pending')-(a.status==='pending')||(b.created?.toMillis?.()||0)-(a.created?.toMillis?.()||0)).forEach(r=>body.appendChild(item(r)));
+  }
+  async function form(c){
+    mine=(await all(db.collection('duties').where('sid','==',sid))).flatMap(d=>d.duties.map(x=>({...x,doc:d}))).filter(x=>x.date>=today()).sort((a,b)=>a.date.localeCompare(b.date));
+    if(!mine.length){c.appendChild(el('p','','مفيش نبطشيات جاية تقدر تبدلها.'));return}
+    const sel=el('select',F);mine.forEach(x=>{const o=el('option','',dmy(x.date)+(x.type==='mid'?' (ميد)':' (مبيت)'));o.value=x.date;sel.appendChild(o)});
+    const to=el('input',F);to.type='date';to.min=today();
+    const why=el('input',F);why.placeholder='سبب التبديل';why.maxLength=300;
+    const send=el('button',B+'background:#0b7285;margin-top:8px','إرسال الطلب');
+    send.onclick=async()=>{
+      const x=mine.find(m=>m.date===sel.value),reason=why.value.trim();
+      if(!to.value||!reason)return alert('اختار اليوم الجديد واكتب السبب.');
+      if(list.some(r=>r.status==='pending'&&r.from===x.date))return alert('فيه طلب مستني الرد للنبطشية دي.');
+      send.disabled=true;
+      try{moved(x.doc,x.date,to.value);
+        await col().add({sid,month:x.doc.month,from:x.date,to:to.value,why:reason,status:'pending',created:firebase.firestore.FieldValue.serverTimestamp()});
+        why.value=to.value='';pingAdmin();alert('طلبك اتبعت ✓')}catch(e){alert('متبعتش: '+(e.code||e.message))}
+      send.disabled=false};
+    c.append(el('label','display:block','النبطشية'),sel,el('label','display:block;margin-top:8px','اليوم الجديد'),to,why,send);
+  }
+  function label(){
+    const n=isAdmin?list.filter(r=>r.status==='pending').length:0;
+    btnEl.textContent=isAdmin?'🔁 طلبات التبديل'+(n?' ('+n+')':''):'🔁 تبديل نبطشية';
+    btnEl.style.background=n?'#c92a2a':'#5f3dc4';
+  }
+  function open_(){
+    box=el('div','position:fixed;inset:0;z-index:10000;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px');
+    const c=el('div','background:#fff;color:#14262b;border-radius:14px;padding:14px;width:100%;max-width:520px;max-height:88vh;overflow:auto;direction:rtl');
+    const x=el('button',B+'background:#868e96;float:left','إغلاق');x.onclick=()=>{box.remove();box=null};
+    const f=el('div','clear:both');body=el('div');
+    c.append(x,el('h3','margin:6px 0 10px',isAdmin?'طلبات تبديل النبطشيات':'تبديل نبطشية'),f,body);
+    box.appendChild(c);document.body.appendChild(box);draw();
+    if(!isAdmin)form(f).catch(e=>alert('حصل خطأ: '+(e.code||e.message)));
+  }
+  auth.onAuthStateChanged(async user=>{
+    const g=++gen;
+    if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];sid=null;
+    if(!user)return;
+    isAdmin=isAdminUid(user.uid);let q=col();
+    if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended)return;sid=l.sid;q=q.where('sid','==',sid)}
+    btnEl=el('button',B+'border-radius:24px;order:4');btnEl.onclick=open_;label();topBar().appendChild(btnEl);
+    off=q.onSnapshot(sn=>{list=sn.docs.map(d=>({id:d.id,...d.data({serverTimestamps:'estimate'})}));label();if(box)draw()},e=>console.error('swaps',e));
+  });
+})();
