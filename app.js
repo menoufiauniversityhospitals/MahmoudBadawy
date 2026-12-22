@@ -856,14 +856,23 @@ function generate(s,first){
   while(used<dur){const name=list[i++%list.length],len=Math.min(dur-used,s.system==='old'?2:s.year===2?(name==='الخاصات'?4:2):3);const e=addMon(s.start,used+len);e.setDate(e.getDate()-1);s.rotations.push({name,start:isoD(addMon(s.start,used)),end:isoD(e)});used+=len}
   s.end=s.rotations[s.rotations.length-1].end;
 }
+// the decision reaches the student as a chat message plus a push notification; returns the line shown to the admin
+async function tellStudent(sid,title,text){
+  let sent=true;
+  try{await db.collection('messages').add({sid,text:text.slice(0,1000),from:'admin',seen:false,created:firebase.firestore.FieldValue.serverTimestamp()})}catch(e){console.error('tell',e);sent=false}
+  return(sent?'\nاتبعتت رسالة للطالب ✓':'\n(الرسالة متبعتتش للطالب)')+notifyMsg(await notify(sid,title,text.slice(0,200)));
+}
 function requests(){
   const done=async(r,ok)=>{
+    let reason='';
     const s=S.find(x=>x.id===r.sid);
     if(ok){if(!s)return alert('الطالب غير موجود.');Object.assign(s,await one('students',s.id));const n=r.n||1,ms=Array.from({length:n},(_,i)=>addMonth(r.month,i)),busy=ms.find(x=>s.pays?.[x]);if(busy)return alert('الشهر '+busy+' متسجل له إيصال بالفعل. ارفض الطلب.');
       {const d=dupReceipt(r.receipt,{reqId:r.id,noPending:true});if(d)return alert('رقم الوصل '+r.receipt+' متسجل قبل كده عند '+d+'. مينفعش يتأكد، ارفضي الطلب.')}
       s.pays=s.pays||{};ms.forEach(x=>{s.pays[x]=n>1?{receipt:r.receipt,date:r.date,amount:r.amount/n,part:n}:{receipt:r.receipt,date:r.date,amount:r.amount}});s.fee=s.fee||r.amount/n;await saveStudent(s);await db.collection('requests').doc(r.id).delete()}
-    else{const reason=prompt('سبب الرفض:');if(!reason)return;await db.collection('requests').doc(r.id).update({status:'no',reason});audit('رفض إيصال',s||{id:r.sid,name:r.name},'وصل '+r.receipt+' - '+reason)}
-    R=R.filter(x=>x.id!==r.id);requests()};
+    else{reason=prompt('سبب الرفض:');if(!reason)return;await db.collection('requests').doc(r.id).update({status:'no',reason});audit('رفض إيصال',s||{id:r.sid,name:r.name},'وصل '+r.receipt+' - '+reason)}
+    R=R.filter(x=>x.id!==r.id);requests();
+    const what='إيصالك رقم '+r.receipt+' عن '+monthLabel(r);
+    alert((ok?'تم التأكيد ✓':'تم الرفض ✓')+await tellStudent(r.sid,'رد على الإيصال',ok?'تمت الموافقة على '+what+'.':'تم رفض '+what+'. السبب: '+reason))};
   const editReq=async r=>{const st0=prompt('الوصل يبدأ من شهر (مثال 2026-12):',r.month);if(st0===null)return;const st=digits(st0);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(st))return alert('اكتب الشهر بالشكل 2026-12.');
     const v=prompt('عدد الشهور (1 إلى 12):',r.n||1);if(v===null)return;const n=Math.floor(+digits(v));if(!(n>=1&&n<=12))return alert('اكتب رقم من 1 لـ12.');
     const f=+S.find(x=>x.id===r.sid)?.fee||0,d={month:st,n};if(f)d.amount=f*n;await db.collection('requests').doc(r.id).update(d);Object.assign(r,d);requests()};
@@ -1369,6 +1378,7 @@ auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});live
     if(err)throw new Error(err);return n;
   }
   async function approve(r){
+    if(list.filter(x=>x.sid===r.sid&&x.month===r.month&&x.status==='yes').length>=2)throw new Error('الطالب ده عدّل نبطشيتين في الشهر ده بالفعل.');
     const ref=db.collection('duties').doc(r.sid+'_'+r.month);
     await db.runTransaction(async t=>{
       const d=await t.get(ref);if(!d.exists)throw new Error('مفيش نبطشيات للشهر ده.');
@@ -1388,7 +1398,8 @@ auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});live
         b.disabled=true;
         try{yes?await approve(r):await col().doc(r.id).update({status:'no',note})}catch(e){b.disabled=false;return alert('متنفذش: '+(e.code||e.message))}
         audit(yes?'موافقة تبديل نبطشية':'رفض تبديل نبطشية',s||{id:r.sid},r.from+' ← '+r.to);
-        alert('تم ✓'+notifyMsg(await notify(r.sid,'طلب تبديل النبطشية',yes?'تمت الموافقة على طلبك.':'تم رفض طلبك. افتح البرنامج لمعرفة السبب.')));
+        const what='طلب تبديل النبطشية من '+dmy(r.from)+' إلى '+dmy(r.to);
+        alert('تم ✓'+await tellStudent(r.sid,'رد على طلب التبديل',yes?'تمت الموافقة على '+what+'.':'تم رفض '+what+'. السبب: '+note));
       };
       const y=el('button',B+'background:#2b8a3e;margin-top:6px','موافقة'),n=el('button',B+'background:#c92a2a;margin:6px 6px 0','رفض');
       y.onclick=()=>act(true,y);n.onclick=()=>act(false,n);d.append(y,n);
@@ -1411,6 +1422,7 @@ auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});live
       const x=mine.find(m=>m.date===sel.value),reason=why.value.trim();
       if(!to.value||!reason)return alert('اختار اليوم الجديد واكتب السبب.');
       if(list.some(r=>r.status==='pending'&&r.from===x.date))return alert('فيه طلب مستني الرد للنبطشية دي.');
+      if(list.filter(r=>r.month===x.doc.month&&r.status!=='no').length>=2)return alert('مسموح بتعديل نبطشيتين بس في الشهر.');
       send.disabled=true;
       try{moved(x.doc,x.date,to.value);
         await col().add({sid,month:x.doc.month,from:x.date,to:to.value,why:reason,status:'pending',created:firebase.firestore.FieldValue.serverTimestamp()});
