@@ -230,14 +230,22 @@ function mailGate(s,sid){
 }
 /* ---------- push notifications (OneSignal) ---------- */
 const OS_APP='e58e8e6f-6161-4373-89d0-4de7251c42a7';
-let osLoaded=false;
+let osP=null;
+// init OneSignal once per page; every login (also a second login in the same page) re-links the device to that student and rebuilds the bell button
 function pushInit(sid){
-  if(osLoaded)return;osLoaded=true;
   window.OneSignalDeferred=window.OneSignalDeferred||[];
-  OneSignalDeferred.push(async O=>{
+  if(!osP){
+    osP=new Promise(res=>OneSignalDeferred.push(async O=>{
+      try{await O.init({appId:OS_APP,serviceWorkerPath:'MahmoudBadawy/OneSignalSDKWorker.js',serviceWorkerParam:{scope:'/MahmoudBadawy/'}});res(O)}
+      catch(x){console.error('push init',x);res(null)}}));
+    const s=document.createElement('script');s.src='https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';s.defer=true;document.head.appendChild(s);
+    auth.onAuthStateChanged(async u=>{if(u)return;document.getElementById('pushBtn')?.remove();const O=await osP;try{O&&await O.logout()}catch(x){console.error('push logout',x)}});
+  }
+  osP.then(async O=>{
+    if(!O)return;
     try{
-      await O.init({appId:OS_APP,serviceWorkerPath:'MahmoudBadawy/OneSignalSDKWorker.js',serviceWorkerParam:{scope:'/MahmoudBadawy/'}});
       await O.login(sid);
+      document.getElementById('pushBtn')?.remove();
       const b=document.createElement('button');b.id='pushBtn';
       b.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9999;padding:11px 16px;border-radius:24px;border:0;background:#0b7285;color:#fff;font-weight:bold;box-shadow:0 2px 8px #0004';
       const show=()=>{const on=O.User.PushSubscription.optedIn&&O.Notifications.permission;b.textContent=on?'🔔 الإشعارات شغالة':'🔔 تفعيل الإشعارات';b.style.background=on?'#2b8a3e':'#0b7285'};
@@ -248,10 +256,8 @@ function pushInit(sid){
       };
       O.User.PushSubscription.addEventListener('change',show);
       show();document.body.appendChild(b);
-      auth.onAuthStateChanged(u=>{if(!u){b.remove();O.logout()}});
     }catch(x){console.error('push',x)}
   });
-  const s=document.createElement('script');s.src='https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js';s.defer=true;document.head.appendChild(s);
 }
 async function studentStart(sid){
   pushInit(sid);
