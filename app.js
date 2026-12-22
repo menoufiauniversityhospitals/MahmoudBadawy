@@ -267,7 +267,7 @@ function pushInit(sid){
       await O.login(sid);
       document.getElementById('pushBtn')?.remove();
       const b=document.createElement('button');b.id='pushBtn';
-      b.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9999;padding:11px 16px;border-radius:24px;border:0;background:#0b7285;color:#fff;font-weight:bold;box-shadow:0 2px 8px #0004';
+      b.style.cssText='order:3;padding:9px 14px;border-radius:24px;border:0;background:#0b7285;color:#fff;font-weight:bold;box-shadow:0 2px 8px #0004';
       const show=()=>{const on=O.User.PushSubscription.optedIn&&O.Notifications.permission;b.textContent=on?'🔔 الإشعارات شغالة':'🔔 تفعيل الإشعارات';b.style.background=on?'#2b8a3e':'#0b7285'};
       b.onclick=async()=>{
         if(!O.Notifications.isPushSupported())return alert('المتصفح ده مش بيدعم الإشعارات. افتح من كروم. لو آيفون: أضف البرنامج للشاشة الرئيسية الأول.');
@@ -275,7 +275,7 @@ function pushInit(sid){
         if(!O.Notifications.permission)alert('الإشعارات مقفولة من المتصفح. افتحها من إعدادات الموقع.');
       };
       O.User.PushSubscription.addEventListener('change',show);
-      show();document.body.appendChild(b);
+      show();topBar().appendChild(b);
     }catch(x){console.error('push',x)}
   });
 }
