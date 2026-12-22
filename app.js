@@ -80,7 +80,8 @@ const table=(head,rows,o)=>{const sn=!(o&&o.noSerial);return rows.length?`<div c
 const tableNS=(h,r)=>table(h,r,{noSerial:true});
 // buttons are wired by name so no user data ever goes into an onclick string
 let CURTAB='',liveOff=[],acts={},REGN=0,RG={key:'',pick:[],first:''};   // REGN = pending self-registrations (shown on the admin tab)
-const btn=(label,fn,cls='')=>{const k='a'+Object.keys(acts).length;acts[k]=fn;return`<button class="${cls}" data-a="${k}">${label}</button>`};
+let ACTN=0;   // keys are never reused, so buttons built before the page is drawn stay wired
+const btn=(label,fn,cls='')=>{const k='a'+(++ACTN);acts[k]=fn;return`<button class="${cls}" data-a="${k}">${label}</button>`};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;const label=b.textContent;b.textContent='جاري التنفيذ…';try{await acts[b.dataset.a]()}catch(x){console.error(x);alert('حصل خطأ: '+(x.code||x.message))}b.disabled=false;b.textContent=label});
 
 /* ---------- login ---------- */
@@ -176,7 +177,7 @@ function passwordView(user){
 
 /* ---------- shared ---------- */
 function shell(title,tabs,cur){
-  acts={};
+  
   document.body.className=title==='لوحة الأدمن'?'adm':'stu';
   $('app').innerHTML=`<header><b>${esc(title)}</b>${btn('خروج',()=>auth.signOut())}</header><div class="wrap"><nav>${tabs.map(([k,l,fn])=>btn(l,fn,k===cur?'p':'')).join('')}</nav><main id="m"></main></div>`;
 }
