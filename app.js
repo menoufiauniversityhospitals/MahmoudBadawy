@@ -1444,7 +1444,10 @@ auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});live
       if(list.filter(r=>r.month===x.doc.month&&r.status!=='no').length>=2)return alert('مسموح بتعديل نبطشيتين بس في الشهر.');
       send.disabled=true;
       try{moved(x.doc,x.date,to.value);
-        await col().add({sid,month:x.doc.month,from:x.date,to:to.value,why:reason,status:'pending',created:firebase.firestore.FieldValue.serverTimestamp()});
+        // two fixed slots per month (the server rules allow no others); a rejected slot can be used again
+        const slot=[1,2].map(i=>sid+'_'+x.doc.month+'_'+i).find(id=>!list.some(r=>r.id===id&&r.status!=='no'));
+        if(!slot)throw new Error('مسموح بتعديل نبطشيتين بس في الشهر.');
+        await col().doc(slot).set({sid,month:x.doc.month,from:x.date,to:to.value,why:reason,status:'pending',created:firebase.firestore.FieldValue.serverTimestamp()});
         why.value=to.value='';pingAdmin();alert('طلبك اتبعت ✓')}catch(e){alert('متبعتش: '+(e.code||e.message))}
       send.disabled=false};
     c.append(el('label','display:block','النبطشية'),sel,el('label','display:block;margin-top:8px','اليوم الجديد'),to,why,send);
