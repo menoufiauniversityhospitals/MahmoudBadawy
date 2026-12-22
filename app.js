@@ -3,11 +3,22 @@ const ADMINS=['mD6luyDxEaSn6baoBYNdHqa6gB12','Z5co1QTBOXQufTmJtUIIaZRUyuR2'];
 const ADMIN=ADMINS[0];   // main admin (kept for old references)
 const isAdminUid=u=>ADMINS.includes(u);
 firebase.initializeApp(CFG);
+// App Check: paste the reCAPTCHA Enterprise SITE key here (public key). Empty = off.
+// Needs firebase-app-check-compat.js in the HTML page.
+const APPCHECK_KEY='';
+function appCheckOn(app){
+  if(!APPCHECK_KEY)return;
+  if(!app.appCheck)return console.error('App Check: firebase-app-check-compat.js is not loaded');
+  try{app.appCheck().activate(new firebase.appCheck.ReCaptchaEnterpriseProvider(APPCHECK_KEY),true)}catch(x){console.error('App Check',x)}
+}
+appCheckOn(firebase.app());
 const auth=firebase.auth(),db=firebase.firestore();
 // some networks stall the default streaming connection; let the SDK fall back
 db.settings({experimentalAutoDetectLongPolling:true,merge:true});
 // second app: creating a student account must not sign the admin out
-const auth2=firebase.initializeApp(CFG,'second').auth();
+const app2=firebase.initializeApp(CFG,'second');
+appCheckOn(app2);
+const auth2=app2.auth();
 
 const $=id=>document.getElementById(id);
 document.body.insertAdjacentHTML('afterbegin','<div style="background:#fff3cd;color:#14262b;text-align:center;padding:7px 10px;font-weight:bold;border-bottom:1px solid #e0c36a">مسئول أطباء الامتياز: أ/ محمود بدوى <a href="tel:01094472049" dir="ltr">01094472049</a></div>');
