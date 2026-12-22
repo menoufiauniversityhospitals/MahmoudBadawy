@@ -79,7 +79,7 @@ const opts=(list,sel)=>list.map(x=>{const[v,l]=Array.isArray(x)?x:[x,x];return`<
 const table=(head,rows,o)=>{const sn=!(o&&o.noSerial);return rows.length?`<div class="tw"><table><thead><tr>${sn?'<th>م</th>':''}${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr>${sn?`<td class="sn" style="width:1%;white-space:nowrap;text-align:center">${i+1}</td>`:''}${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<p>لا توجد بيانات.</p>'};
 const tableNS=(h,r)=>table(h,r,{noSerial:true});
 // buttons are wired by name so no user data ever goes into an onclick string
-let acts={},REGN=0,RG={key:'',pick:[],first:''};   // REGN = pending self-registrations (shown on the admin tab)
+let CURTAB='',liveOff=[],acts={},REGN=0,RG={key:'',pick:[],first:''};   // REGN = pending self-registrations (shown on the admin tab)
 const btn=(label,fn,cls='')=>{const k='a'+Object.keys(acts).length;acts[k]=fn;return`<button class="${cls}" data-a="${k}">${label}</button>`};
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;const label=b.textContent;b.textContent='جاري التنفيذ…';try{await acts[b.dataset.a]()}catch(x){console.error(x);alert('حصل خطأ: '+(x.code||x.message))}b.disabled=false;b.textContent=label});
 
@@ -391,12 +391,16 @@ async function adminStart(){
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
   try{REGN=(await all(db.collection('registrations'))).length}catch(x){REGN=0}
   home();
+  // live counters: new registrations / pending receipts show up on the home page without reopening it
+  liveOff.forEach(f=>{try{f()}catch(x){}});liveOff=[];
+  liveOff.push(db.collection('registrations').onSnapshot(sn=>{if(sn.size===REGN)return;REGN=sn.size;if(CURTAB==='home')home()},e=>console.error('live reg',e)));
+  liveOff.push(db.collection('requests').where('status','==','pending').onSnapshot(sn=>{const n=sn.docs.map(d=>({id:d.id,...d.data()}));if(n.length===R.length&&n.every((x,i)=>R[i]&&R[i].id===x.id))return;R=n;if(CURTAB==='home')home()},e=>console.error('live req',e)));
   // students added after publishing get the saved default (only missing ones, server time)
   if(synced)try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
 const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations]];
-const page=(tab,html)=>{shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=html();
+const page=(tab,html)=>{CURTAB=tab;shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
 // pending self-registrations: "تسجيل الطالب" opens the student form pre-filled (you add fingerprint, system and dates); saving it removes the request
@@ -1239,3 +1243,6 @@ function topBar(){let b=document.getElementById('topbar');if(!b){b=document.crea
     },e=>console.error('announcements',e));
   });
 })();
+
+// stop the live admin listeners when the admin signs out
+auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});liveOff=[]}});
