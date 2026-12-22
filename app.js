@@ -42,7 +42,7 @@ const monthsSoFar=s=>monthsOf(s).filter(m=>m<=thisMonth());
 const monthsOf=s=>{if(!s.start)return[];const a=s.start.slice(0,7),b=s.end?s.end.slice(0,7):thisMonth(),r=[];for(let m=a;m<=b&&r.length<60;m=addMonth(m,1))r.push(m);return r};
 // student edit window: day 25 to 28 by SERVER time (Cairo); closed if the server time could not be read
 const windowOpen=()=>{if(!synced)return false;const d=+cairo().day;return d>=25&&d<=28};
-const dmy=v=>v?v.split('-').reverse().join('/'):'';
+const dmy=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)?v.split('-').reverse().join('/'):'';   // anything that is not a plain date is dropped (it goes into innerHTML)
 const rand=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x%10).join('');
 const all=async q=>(await q.get()).docs.map(d=>({id:d.id,...d.data()}));
 const one=async(c,id)=>{const d=await db.collection(c).doc(id).get();return d.exists?{id,...d.data()}:null};
@@ -188,18 +188,20 @@ function shell(title,tabs,cur){
 }
 const card=(title,html)=>`<div class="c"><h2>${title}</h2>${html}</div>`;
 // same rules as the old program
-function checkDuties(group,d,month){
+// changed = date of the one duty being moved (swap): only that duty is judged, the rest were already accepted
+function checkDuties(group,d,month,changed){
   if(d.some(x=>!x.date))return'أدخل تواريخ النبطشيات الأربعة.';
   if(d.some(x=>x.date.slice(0,7)!==month))return'كل التواريخ لازم تكون داخل الشهر.';
-  if(new Set(d.map(x=>x.date)).size!==4)return'لا يمكن تكرار التاريخ.';
-  if(d.filter(x=>x.type==='mid').length!==2)return'لازم 2 ميد و2 مبيت.';
+  if(new Set(d.map(x=>x.date)).size!==d.length)return'لا يمكن تكرار التاريخ.';
+  if(!changed&&d.filter(x=>x.type==='mid').length!==2)return'لازم 2 ميد و2 مبيت.';
   const am=group==='sat'?[6,0,1]:[2,3,4],last=group==='sat'?1:4,prev=group==='sat'?5:1,day=s=>new Date(s+'T12:00:00').getDay();
-  for(const x of d){const w=day(x.date);
+  for(const x of d){if(changed&&x.date!==changed)continue;const w=day(x.date);
     if(x.type==='mid'&&am.includes(w))return'الميد لا يكون في يوم صباحي: '+dmy(x.date);
     if(x.type==='overnight'&&am.includes(w)&&w!==last)return'المبيت لا يكون في يوم صباحي إلا آخر يوم في المجموعة: '+dmy(x.date);
     if(x.type==='overnight'&&w===prev)return'المبيت لا يكون في اليوم السابق للصباحي: '+dmy(x.date);}
   // one duty per week only (week = Saturday to Friday)
   const wk=s=>{const[y,m,dd]=s.split('-').map(Number);return Math.floor((Date.UTC(y,m-1,dd)/864e5-2)/7)},seen=new Set();
+  if(changed){if(d.some(x=>x.date!==changed&&wk(x.date)===wk(changed)))return'لازم نبطشية واحدة بس في الأسبوع (من السبت للجمعة): '+dmy(changed);return''}
   for(const x of d){const k=wk(x.date);if(seen.has(k))return'لازم نبطشية واحدة بس في الأسبوع (من السبت للجمعة): '+dmy(x.date);seen.add(k)}
   return'';
 }
@@ -417,12 +419,12 @@ function generateFrom(s,names){
   for(const name of names){if(used>=dur)break;const l=Math.min(dur-used,rotLen(s.system,s.year,name)),e=addMon(s.start,used+l);e.setDate(e.getDate()-1);s.rotations.push({name,start:isoD(addMon(s.start,used)),end:isoD(e)});used+=l}
   s.end=endOf(s.start,dur);
 }
-const regPre=r=>{const s={name:r.name||'',phone:r.phone||'',mail:r.mail||'',extraPhones:[],address:r.address||'',uni:r.uni||'',system:r.system||'old',year:r.year||1,months:r.months||12,start:r.start||'',end:'',rotations:[]};
+const regPre=r=>{const s={name:r.name||'',phone:r.phone||'',mail:r.mail||'',extraPhones:[],address:r.address||'',uni:r.uni||'',system:r.system||'old',year:r.year||1,months:+r.months||12,start:r.start||'',end:'',rotations:[]};
   if(s.start){if(s.months>=12)generate(s,r.first||'');else if((r.rots||[]).length)generateFrom(s,r.rots);else s.end=endOf(s.start,s.months)}
   return s};
 async function registrations(){
   const rs=(await all(db.collection('registrations'))).sort((a,b)=>(a.created?.toMillis?.()||0)-(b.created?.toMillis?.()||0));REGN=rs.length;
-  page('reg',()=>card('طلبات التسجيل ('+rs.length+')',table(['الاسم','الموبايل','الإيميل','العنوان','الجامعة','النظام','المدة','البداية','النهاية','الروتيشنات','تنبيه','القرار'],rs.map(r=>[esc(r.name),esc(r.phone),esc(r.mail||''),esc(r.address),esc(r.uni),r.system==='new'?'جديد - السنة '+(r.year===2?'الثانية':'الأولى'):'قديم',(r.months||12)+' شهر',dmy(r.start),r.start?dmy(endOf(r.start,r.months||12)):'',(r.months||12)>=12?'أول روتيشن: '+esc(r.first||''):esc((r.rots||[]).join('، ')),
+  page('reg',()=>card('طلبات التسجيل ('+rs.length+')',table(['الاسم','الموبايل','الإيميل','العنوان','الجامعة','النظام','المدة','البداية','النهاية','الروتيشنات','تنبيه','القرار'],rs.map(r=>[esc(r.name),esc(r.phone),esc(r.mail||''),esc(r.address),esc(r.uni),r.system==='new'?'جديد - السنة '+(r.year===2?'الثانية':'الأولى'):'قديم',(+r.months||12)+' شهر',dmy(r.start),r.start?dmy(endOf(r.start,+r.months||12)):'',(+r.months||12)>=12?'أول روتيشن: '+esc(r.first||''):esc((r.rots||[]).join('، ')),
     S.some(x=>[x.phone,...(x.extraPhones||[])].includes(r.phone))?'<span class="warn">الرقم موجود عند طالب مسجل</span>':'',
     btn('تسجيل الطالب',()=>edit(null,regPre(r),r.id),'p')+' '+btn('حذف',async()=>{if(!confirm('حذف طلب '+r.name+'؟'))return;await db.collection('registrations').doc(r.id).delete();await registrations()})]))));
 }
@@ -462,7 +464,7 @@ function missingMonths(s){const out=[];if(!s.start||!s.end||exempt(s))return out
 async function homeExtra(){
   const month=thisMonth();let over='—';
   try{const sts=activeOnly(),lo=sts.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
-    const[mon,day]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
+    const[mon,day]=await Promise.all([all(db.collection('absences').where('month','>=',lo.slice(0,7)).where('month','<=',month)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
     over=absOver(sts,month,mon,day).length}catch(e){console.error('home',e)}
   if(CURTAB!=='home'||document.getElementById('homeX'))return;
   $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="row noprint">'+btn('تعدوا حد الغياب: '+over,()=>report('abslimit'))+btn('تدريبهم هيخلص خلال 30 يوم: '+endingSoon().length,()=>report('ending'))+btn('رسائل جديدة: '+(window.unreadChats?.()||0),()=>window.openInbox?.())+btn('💾 نسخة احتياطية',backup)+btn('♻️ استرجاع نسخة',restoreBackup)+btn('📜 سجل التعديلات',auditView)+'</div>');
@@ -739,6 +741,13 @@ async function edit(student,pre,regId){
   if(student)s.months=durOf(s);
   const pickF=x=>JSON.stringify({name:x.name,fp:x.fp,phone:x.phone,ex:x.extraPhones||[],address:x.address,uni:x.uni,system:x.system,year:x.year,months:x.months,start:x.start,end:x.end,fee:x.fee,status:x.status,rotations:x.rotations||[],pays:x.pays||{},suspended:!!x.suspended});
   const orig0=student?pickF(s):'';
+  // the document as it was on the server when this page was opened (cert is saved on its own, so it is not compared)
+  const stable=o=>{if(!o)return'';const{cert,...d}=o;return JSON.stringify(d,(k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.entries(x).sort()):x)};
+  let base=student?stable(await one('students',s.id)):null;
+  const rebase=async()=>{base=stable(await one('students',s.id))};
+  const stale=async()=>{if(base===null)return false;const cur=await one('students',s.id);
+    if(stable(cur)===base){if(cur.cert)s.cert=cur.cert;return false}
+    alert('بيانات الطالب اتغيرت من مكان تاني بعد ما فتحت الصفحة، فمحفظتش حاجة عشان متتمسحش.\nافتح الطالب من جديد وعيد تعديلك.');return true};
   const month=nextMonth();
   const note=student?await one('notes',s.id):null;
   const mab={};if(student)(await all(db.collection('absences').where('sid','==',s.id))).filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
@@ -772,6 +781,7 @@ async function edit(student,pre,regId){
     if(s.mail&&!isMail(s.mail))return alert('الإيميل مكتوب بشكل غلط. صححه أو سيبه فاضي.');
     if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
     for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m,allowPart:true});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
+    if(await stale())return;
     await syncSuspend(s);
     await Promise.all([saveStudent(s),db.collection('notes').doc(s.id).set({text:$('f_note').value})]);
     const i=S.findIndex(x=>x.id===s.id);if(i<0)S.push(s);else S[i]=s;
@@ -782,7 +792,7 @@ async function edit(student,pre,regId){
       if(JSON.stringify(o.pays)!==JSON.stringify(n.pays))w.push('الإيصالات');if(JSON.stringify(o.rotations)!==JSON.stringify(n.rotations))w.push('الروتيشنات');
       if(o.start!==n.start||o.end!==n.end||o.months!==n.months)w.push('مواعيد التدريب');if(o.status!==n.status)w.push('حالتك');
       msg+=notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث '+(w.length?w.join(' و'):'بياناتك')+'. افتح البرنامج للتفاصيل.'))}
-    alert(msg);return true};
+    await rebase();alert(msg);return true};
   const saveAbs=async()=>{
     read();const b=db.batch(),n=v=>v===''||v==null?null:+v;
     for(const m of monthsSoFar(s)){const v=mab[m]||{},am=n(v.am),duty=n(v.duty);
@@ -791,11 +801,12 @@ async function edit(student,pre,regId){
       if(am===null&&duty===null)b.delete(ref);else b.set(ref,{sid:s.id,month:m,monthly:true,am:am||0,duty:duty||0})}
     await b.commit();absNow();alert('تم حفظ الغياب الشهري ✓'+notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث الغياب الشهري. افتح البرنامج للتفاصيل.')))};
   const toggleSusp=async()=>{
+    if(await stale())return;
     const v=!s.suspended;if(v&&!confirm('إيقاف حساب '+s.name+'؟ مش هيقدر يدخل لحد ما تشغليه.'))return;
     const ls=await all(db.collection('logins').where('sid','==',s.id));
     await Promise.all(ls.map(l=>db.collection('logins').doc(l.id).update({suspended:v})));
     await db.collection('students').doc(s.id).update({suspended:v,autoSusp:firebase.firestore.FieldValue.delete()});
-    read();s.suspended=v;delete s.autoSusp;const i=S.findIndex(x=>x.id===s.id);if(i>=0)S[i].suspended=v;
+    read();s.suspended=v;delete s.autoSusp;await rebase();const i=S.findIndex(x=>x.id===s.id);if(i>=0)S[i].suspended=v;
     alert(v?'تم إيقاف الحساب ✓':'تم تشغيل الحساب ✓');draw()};
   let dmon=thisMonth(),firstRot='';
   // add a university / rotation name on the spot (saved to the shared lists)
@@ -839,7 +850,7 @@ async function edit(student,pre,regId){
         ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>تقدر تعدل الشهر ورقم الوصل والتاريخ والمبلغ مباشرة في الجدول. لو الوصل بيغطي أكتر من شهر، تغيير رقمه أو تاريخه في شهر بيتغير في باقي شهوره. لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري بيتسجل تلقائيًا على شهور متتالية. ولو اخترت "أمر دفع" بيتسجل على فترة التدريب كلها بمبلغها كامل. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
-    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn('✉️ مراسلة الطالب',()=>window.openChat(s.id)):''}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطالب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطالب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();audit('حذف طالب',s,'بصمة '+(s.fp||''));S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
+    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn('✉️ مراسلة الطالب',()=>window.openChat(s.id)):''}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطالب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطالب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{if(await stale())return;const p=await makeAccount(s);if(p){await rebase();alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();audit('حذف طالب',s,'بصمة '+(s.fp||''));S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
     // start date / duration -> end date automatically; for a NEW student the rotations are laid out automatically too (editable afterwards)
     [['f_start',1],['f_dur',1],['f_sys',0],['f_year',0],['first',0]].forEach(([id,syncEnd])=>{const el=$(id);if(el)el.onchange=()=>{
       if($('first'))firstRot=$('first').value;if(id==='f_sys'||id==='f_year')firstRot='';
@@ -1082,7 +1093,7 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     rows=g.flatMap(a=>a.map(x=>[esc(x.p.receipt),esc(x.s.name),esc(x.s.uni),x.mo,dmy(x.p.date),money(x.p.amount),btn('فتح',()=>edit(x.s))]));foot='<b>عدد الأرقام المكررة: '+g.length+'</b>'}
   if(kind==='abslimit'){head=['الطالب','الجامعة','الموبايل','الحالة','الروتيشن','صباحي','نبطشيات','الإجمالي','الحد','الزيادة',''];
     const sts=activeOnly().filter(inUni).sort(by),lo=sts.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
-    const[mon,day]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
+    const[mon,day]=await Promise.all([all(db.collection('absences').where('month','>=',lo.slice(0,7)).where('month','<=',month)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
     const allOver=absOver(sts,month,mon,day).sort((a,b)=>b.excess-a.excess),out=allOver.filter(o=>exc==='1'?o.excess===1:exc==='2'?o.excess===2:exc==='3'?o.excess>=3:true),cn=f=>allOver.filter(f).length;
     rows=out.map(o=>[esc(o.s.name),esc(o.s.uni),esc(o.s.phone),stName(o.s),esc(o.label),o.am,o.duty,'<b class="warn">'+(o.am+o.duty)+'</b>',o.limit+(o.n?' ('+o.n+' شهور)':''),'<b class="warn">+'+o.excess+'</b>',btn('فتح',()=>edit(o.s))]);
     foot='<b>إجمالي المتجاوزين: '+allOver.length+' · تجاوز يوم: '+cn(o=>o.excess===1)+' · تجاوز يومين: '+cn(o=>o.excess===2)+' · تجاوز 3 أيام فأكثر: '+cn(o=>o.excess>=3)+'</b><p>الحد المسموح: 4 أيام في روتيشن الشهرين و6 أيام في روتيشن الـ3 شهور (يومان في الشهر). العدد = غياب صباحي + نبطشيات. الشهري لو اتكتب بيتاخد، وإلا بيتحسب من الغياب اليومي. الروتيشن محسوب من أوله لحد آخر الشهر المختار.</p>'}
@@ -1128,6 +1139,7 @@ async function exportPws(){
   ws['!cols']=[6,34,16,18,18,10].map(wch=>({wch}));
   const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};X.utils.book_append_sheet(wb,ws,'كلمات السر');
   X.writeFile(wb,'passwords-'+today()+'.xlsx');
+  if(confirm('اتأكد إن ملف كلمات السر نزل وافتحه. تمسح كلمات السر من المتصفح دلوقتي؟\nلو لسه مش متأكد دوس إلغاء.'))localStorage.removeItem(PWKEY);
 }
 // gives a random password to every account that still has the shared one; accounts whose owner changed it are never touched
 async function securePasswords(){
@@ -1381,7 +1393,7 @@ auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});live
     if(!d.duties.some(x=>x.date===from))throw new Error('النبطشية القديمة مش موجودة.');
     if(from<today())throw new Error('النبطشية دي تاريخها فات.');
     if(to<today())throw new Error('اليوم الجديد فات.');
-    const n=d.duties.map(x=>x.date===from?{...x,date:to}:x),err=checkDuties(d.group,n,d.month);
+    const n=d.duties.map(x=>x.date===from?{...x,date:to}:x),err=checkDuties(d.group,n,d.month,to);
     if(err)throw new Error(err);return n;
   }
   async function approve(r){
@@ -1485,7 +1497,7 @@ async function sendAuto(doc,title,items){
 // once per rotation, and again only if the excess grows
 async function absCheck(month){
   const active=activeOnly(),lo=active.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
-  const[mon,daily]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
+  const[mon,daily]=await Promise.all([all(db.collection('absences').where('month','>=',lo.slice(0,7)).where('month','<=',month)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
   return sendAuto('auto_abs','تنبيه غياب',absOver(active,month,mon,daily).map(o=>({key:o.s.id+'_'+o.label+'_'+o.excess,sid:o.s.id,text:'تنبيه: غيابك في '+o.label+' وصل '+(o.am+o.duty)+' أيام، والحد المسموح '+o.limit+'. برجاء مراجعة الإدارة.'})));
 }
 // right after the admin saves any absence (does not delay the save)
@@ -1529,11 +1541,27 @@ function restoreBackup(){
           ops.push([db.collection(c).doc(id),revive(d)]);count[c]=(count[c]||0)+1;
         }
       }
-      if(!ops.length)return alert('مفيش حاجة محذوفة تسترجع.');
-      const AR={students:'طلاب',notes:'ملاحظات',duties:'نبطشيات',absences:'غياب',logins:'حسابات',fpmap:'يوزرات',meta:'إعدادات'};
-      if(!confirm('هيرجع:\n'+Object.entries(count).map(([c,n])=>AR[c]+': '+n).join('\n')+'\n\nأي غياب أو نبطشية لغيتها بعد تاريخ النسخة هترجع. تكمل؟'))return;
+      // the rest of the backup; written separately so a refusal here never stops the main restore
+      const extra={};
+      const paid=r=>{const s=S.find(x=>x.id===r.sid)||data.students.find(x=>x.id===r.sid);return Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i)).every(m=>s?.pays?.[m])};
+      const phones=new Set(S.flatMap(s=>[s.phone,...(s.extraPhones||[])]));
+      for(const c of['requests','registrations','messages','announcements','swaps']){
+        const have=new Set((await all(db.collection(c))).map(d=>d.id));
+        for(const{id,...d}of data[c]||[]){
+          if(have.has(id)||(only&&d.sid!==only))continue;
+          // handled requests are deleted on purpose: do not bring them back
+          if(c==='requests'&&d.status==='pending'&&paid(d))continue;
+          if(c==='registrations'&&phones.has(d.phone))continue;
+          (extra[c]=extra[c]||[]).push([db.collection(c).doc(id),revive(d)]);count[c]=(count[c]||0)+1;
+        }
+      }
+      if(!ops.length&&!Object.keys(extra).length)return alert('مفيش حاجة محذوفة تسترجع.');
+      const AR={students:'طلاب',notes:'ملاحظات',duties:'نبطشيات',absences:'غياب',logins:'حسابات',fpmap:'يوزرات',meta:'إعدادات',requests:'طلبات إيصالات',registrations:'طلبات تسجيل',messages:'رسائل',announcements:'تعليمات',audit:'سجل التعديلات',swaps:'طلبات تبديل'};
+      if(!confirm('هيرجع:\n'+Object.entries(count).map(([c,n])=>AR[c]+': '+n).join('\n')+'\n\nأي حاجة مسحتها بعد تاريخ النسخة (غياب، نبطشية، رسالة، طلب) ممكن ترجع. تكمل؟'))return;
       for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(([r,d])=>b.set(r,d));await b.commit()}
-      alert('تم الاسترجاع ✓');location.reload();
+      const failed=[];
+      for(const[c,list]of Object.entries(extra))try{for(let i=0;i<list.length;i+=400){const b=db.batch();list.slice(i,i+400).forEach(([r,d])=>b.set(r,d));await b.commit()}}catch(x){console.error(c,x);failed.push(AR[c])}
+      alert('تم الاسترجاع ✓'+(failed.length?'\nمرجعش (السيرفر رفض): '+failed.join('، '):''));location.reload();
     }catch(x){console.error(x);alert('الاسترجاع وقف: '+(x.code||x.message))}
   };
   inp.click();
