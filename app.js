@@ -18,7 +18,12 @@ const digits=s=>String(s??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.index
 const norm=v=>digits(v).replace(/\s+/g,'').toLowerCase().replace(/^0+(?=.)/,'');
 const isOrder=v=>/[أا]مر دفع/.test(String(v||''));
 // the month after the latest one that already has a receipt (or request); this month if none
-const nextPayMonth=(pays,reqs=[])=>{const ks=[...Object.keys(pays||{}),...reqs.map(r=>r.month)].filter(Boolean).sort();return ks.length?addMonth(ks[ks.length-1],1):thisMonth()};
+const nextPayMonth=(st,reqs=[])=>{
+  // the first month of training that has no receipt and no waiting request (covers every month of a multi-month request)
+  const taken=new Set([...Object.keys(st.pays||{}),...reqs.flatMap(r=>Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i)))]);
+  let m=st.start?st.start.slice(0,7):[...taken].sort()[0]||thisMonth();
+  while(taken.has(m))m=addMonth(m,1);
+  return m};
 // a request/receipt may cover several months (n): label and list of months
 const monthLabel=r=>(r.n||1)>1?r.month+' ← '+addMonth(r.month,r.n-1):r.month;
 const money=n=>Number(n||0).toLocaleString('en-US');
@@ -324,7 +329,7 @@ async function studentStart(sid){
     }
     if(tab==='pay'){
       const reqs=await all(db.collection('requests').where('sid','==',sid));
-      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${nextPayMonth(s.pays,reqs.filter(r=>r.status!=='no').map(r=>({month:addMonth(r.month,(r.n||1)-1)})))}"></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>عدد الشهور<select id="pn">${opts([['1','شهر'],['2','شهرين']],'1')}</select></label><label>المبلغ<input type="number" id="pa" data-fee="${s.fee||0}" value="${s.fee||''}"></label><p id="hint"></p>
+      m.innerHTML=card('إضافة إيصال',`<label>عن شهر<input type="month" id="pm" value="${nextPayMonth(s,reqs.filter(r=>r.status!=='no'))}" ${s.start?'readonly':''}></label><label>رقم الوصل<input id="pr"></label><label>تاريخ الوصل<input type="date" id="pd"></label><label>عدد الشهور<select id="pn">${opts([['1','شهر'],['2','شهرين']],'1')}</select></label><label>المبلغ<input type="number" id="pa" data-fee="${s.fee||0}" value="${s.fee||''}"></label><p id="hint"></p>
       ${btn('إرسال للتأكيد',async()=>{const month=$('pm').value,receipt=digits($('pr').value),date=$('pd').value,amount=+$('pa').value;if(!month||!receipt||!date||!(amount>0))return alert('املا كل الخانات.');const f=+s.fee||0,n=+$('pn').value||1;if(f&&amount!==f*n)return alert('المبلغ المطلوب '+money(f*n)+(n>1?' لـ'+n+' شهور.':'.'));const ms=Array.from({length:n},(_,i)=>addMonth(month,i)),pend=new Set(reqs.filter(r=>r.status==='pending').flatMap(r=>Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i))));if(ms.some(x=>s.pays?.[x]||pend.has(x)))return alert('واحد من الشهور دي متسجل أو مستني التأكيد.');if(!isOrder(receipt)&&(Object.values(s.pays||{}).some(p=>norm(p.receipt)===norm(receipt))||reqs.some(r=>r.status!=='no'&&norm(r.receipt)===norm(receipt))))return alert('رقم الوصل ده متسجل قبل كده. راجعي الرقم.');await db.collection('requests').add({sid,name:s.name,month,receipt,date,amount,status:'pending',n});await go('pay')},'p')}`)
       +card('إيصالاتي',table(['الشهر','الوصل','المبلغ','الحالة'],[...reqs.map(r=>[monthLabel(r),esc(r.receipt),money(r.amount),r.status==='no'?'<span class="warn">مرفوض: '+esc(r.reason)+'</span>':'مستني التأكيد']),...Object.entries(s.pays||{}).sort().reverse().map(([k,p])=>[k,esc(p.receipt),money(p.amount),'متأكد ✓'])]));
     }
@@ -822,7 +827,7 @@ async function edit(student,pre,regId){
         const later=[];for(let m=addMonth(kk,1);s.pays[m];m=addMonth(m,1))later.push(m);delete s.pays[kk];
         if(later.length){let prev=kk;for(const m of later){s.pays[prev]=s.pays[m];prev=m}delete s.pays[prev]}
         draw()},'d')]))
-      +`<div class="row"><label>الشهر<input type="month" id="am" value="${nextPayMonth(s.pays,R.filter(r=>r.sid===s.id).map(r=>({month:addMonth(r.month,(r.n||1)-1)})))}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" data-fee="${s.fee||0}" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label><label>عدد الشهور<select id="an">${opts([['','تلقائي حسب المبلغ'],...Array.from({length:12},(_,i)=>String(i+1))],'')}</select></label>
+      +`<div class="row"><label>الشهر<input type="month" id="am" value="${nextPayMonth(s,R.filter(r=>r.sid===s.id&&r.status!=='no'))}"></label><label>رقم الوصل<input id="ar"></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label>المبلغ<input type="number" id="aa" data-fee="${s.fee||0}" value="${s.fee||''}"></label><label><select id="ak"><option value="">وصل</option><option value="1">أمر دفع</option></select></label><label>عدد الشهور<select id="an">${opts([['','تلقائي حسب المبلغ'],...Array.from({length:12},(_,i)=>String(i+1))],'')}</select></label>
       ${btn('إضافة',()=>{const m=$('am').value,receipt=$('ak').value?'أمر دفع':digits($('ar').value),amount=+$('aa').value,date=$('ad').value;read();if(payConflict)return;if(!m||!receipt||!(amount>0))return alert('املا الشهر ورقم الوصل والمبلغ.');
         const om=$('ak').value?orderMonths():null;if($('ak').value&&!om.length)return alert('حدد بداية التدريب الأول (واحفظ الطالب لو جديد).');
         const f=+s.fee||0,sel=+$('an').value,n=om?om.length:(sel||(f&&amount>f&&amount%f===0?Math.min(amount/f,12):1)),ms=om||Array.from({length:n},(_,i)=>addMonth(m,i)),busy=ms.find(x=>s.pays[x]);
