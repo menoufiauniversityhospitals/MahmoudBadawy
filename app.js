@@ -791,7 +791,7 @@ async function edit(student,pre,regId){
         ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>تقدر تعدل الشهر ورقم الوصل والتاريخ والمبلغ مباشرة في الجدول. لو الوصل بيغطي أكتر من شهر، تغيير رقمه أو تاريخه في شهر بيتغير في باقي شهوره. لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري بيتسجل تلقائيًا على شهور متتالية. ولو اخترت "أمر دفع" بيتسجل على فترة التدريب كلها بمبلغها كامل. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
-    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطالب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطالب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
+    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn('✉️ مراسلة الطالب',()=>window.openChat(s.id)):''}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطالب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطالب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
     // start date / duration -> end date automatically; for a NEW student the rotations are laid out automatically too (editable afterwards)
     [['f_start',1],['f_dur',1],['f_sys',0],['f_year',0],['first',0]].forEach(([id,syncEnd])=>{const el=$(id);if(el)el.onchange=()=>{
       if($('first'))firstRot=$('first').value;if(id==='f_sys'||id==='f_year')firstRot='';
@@ -1123,67 +1123,107 @@ function convert(o){
 function topBar(){let b=document.getElementById('topbar');if(!b){b=document.createElement('div');b.id='topbar';
   b.style.cssText='position:sticky;top:0;z-index:9999;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:6px 8px;background:#eef3f4;border-bottom:1px solid #d5e0e3';
   const f=document.body.firstElementChild;f?f.after(b):document.body.prepend(b)}return b}
-/* ---------- messages: intern -> admin, with reply ---------- */
+/* ---------- messages: private chat admin <-> each intern ---------- */
 (()=>{
-  let off=null,btnEl=null,box=null,list=[],sid=null,isAdmin=false,gen=0;
+  let off=null,btnEl=null,box=null,list=[],sid=null,isAdmin=false,gen=0,cur=null,body=null,refresh=null;
   const col=()=>db.collection('messages');
-  const when=m=>m.created?.toDate?m.created.toDate().toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'';
+  const ms=m=>m.created?.toMillis?.()||0;
+  const when=m=>m.created?.toDate?m.created.toDate().toLocaleString('ar-EG',{timeZone:'Africa/Cairo',dateStyle:'short',timeStyle:'short'}):'';
   const el=(tag,css,text)=>{const e=document.createElement(tag);e.style.cssText=css||'';if(text!=null)e.textContent=text;return e};
   const B='padding:9px 14px;border-radius:10px;border:0;color:#fff;font-weight:bold;cursor:pointer;';
+  const students=()=>typeof S!=='undefined'?S:[];
+  const nameOf=id=>{const s=students().find(x=>x.id===id);return s?s.name+(s.fp?' - بصمة '+s.fp:''):'طالب'};
+  // old messages kept the admin answer in m.reply; new admin messages have from:'admin'
+  const unread=m=>isAdmin?m.from!=='admin'&&!m.reply&&!m.readByAdmin:(m.from==='admin'||!!m.reply)&&!m.seen;
   function label(){
-    const n=list.filter(m=>isAdmin?!m.reply:m.reply&&!m.seen).length;
-    btnEl.textContent=(isAdmin?'✉️ رسائل الطلاب':'✉️ رسالة للإدارة')+(n?' ('+n+')':'');
+    const n=list.filter(unread).length;
+    btnEl.textContent=(isAdmin?'✉️ رسائل الطلاب':'✉️ محادثة الإدارة')+(n?' ('+n+')':'');
     btnEl.style.background=n?'#c92a2a':'#0b7285';
   }
-  function item(m){
-    const d=el('div','border:1px solid #ddd;border-radius:10px;padding:10px;margin-top:10px');
-    if(isAdmin){const s=(typeof S!=='undefined'?S:[]).find(x=>x.id===m.sid);d.appendChild(el('b','display:block',(s?s.name+(s.fp?' - بصمة '+s.fp:''):'طالب')))}
-    d.appendChild(el('small','color:#777',when(m)));
-    d.appendChild(el('div','white-space:pre-wrap;margin-top:4px',m.text));
-    if(m.reply)d.appendChild(el('div','white-space:pre-wrap;margin-top:6px;background:#e6fcf5;border-radius:8px;padding:8px','رد الإدارة: '+m.reply));
-    if(isAdmin){
-      const t=el('textarea','width:100%;box-sizing:border-box;margin-top:8px;min-height:60px');t.placeholder='اكتب الرد هنا';t.value=m.reply||'';
-      const ok=el('button',B+'background:#2b8a3e;margin-top:6px',m.reply?'تعديل الرد':'إرسال الرد');
-      ok.onclick=async()=>{const v=t.value.trim();if(!v)return alert('اكتب الرد.');try{await col().doc(m.id).update({reply:v,seen:false})}catch(x){return alert('متبعتش: '+(x.code||x.message))}alert('اتبعت الرد'+notifyMsg(await notify(m.sid,'رد من الإدارة','وصلك رد على رسالتك. افتح البرنامج لقراءته.')))};
-      const del=el('button',B+'background:#c92a2a;margin:6px 6px 0','حذف');
-      del.onclick=async()=>{if(confirm('حذف الرسالة؟'))try{await col().doc(m.id).delete()}catch(x){alert('متحذفتش: '+(x.code||x.message))}};
-      d.append(t,ok,del);
-    }
-    return d;
+  function markRead(){
+    if(!box||(isAdmin&&!cur))return;
+    list.filter(m=>unread(m)&&(!isAdmin||m.sid===cur)).forEach(m=>col().doc(m.id).update(isAdmin?{readByAdmin:true}:{seen:true}).catch(e=>console.error('read',e)));
   }
-  function draw(){
-    const L=box.querySelector('#msgList');L.textContent='';
-    if(!list.length)L.appendChild(el('p','','مفيش رسائل.'));
-    list.forEach(m=>L.appendChild(item(m)));
+  function bubble(text,mine,info,id){
+    const d=el('div','max-width:82%;margin-top:8px;padding:8px 10px;border-radius:12px;align-self:'+(mine?'flex-start':'flex-end')+';background:'+(mine?'#d3f9d8':'#f1f3f5'));
+    d.appendChild(el('div','white-space:pre-wrap;overflow-wrap:anywhere',text));
+    const f=el('small','display:block;color:#777;margin-top:2px',info);
+    if(isAdmin&&id){const x=el('span','color:#c92a2a;cursor:pointer;margin-inline-start:10px','حذف');
+      x.onclick=async()=>{if(confirm('حذف الرسالة؟'))try{await col().doc(id).delete()}catch(e){alert('متحذفتش: '+(e.code||e.message))}};f.appendChild(x)}
+    d.appendChild(f);return d;
+  }
+  function drawChat(L,id){
+    L.textContent='';
+    const msgs=list.filter(m=>m.sid===id).sort((a,b)=>ms(a)-ms(b));
+    if(!msgs.length)L.appendChild(el('p','text-align:center;color:#777','مفيش رسائل لسه.'));
+    msgs.forEach(m=>{
+      const fromAdmin=m.from==='admin';
+      L.appendChild(bubble(m.text,fromAdmin===isAdmin,when(m)+(isAdmin&&fromAdmin&&m.seen?' ✓✓ اتقرت':''),m.id));
+      if(m.reply)L.appendChild(bubble(m.reply,isAdmin,'رد الإدارة'));
+    });
+    L.scrollTop=L.scrollHeight;
+  }
+  function chatView(id){
+    const L=el('div','display:flex;flex-direction:column;overflow:auto;height:48vh');
+    const t=el('textarea','width:100%;box-sizing:border-box;min-height:60px;margin-top:8px');t.placeholder='اكتب رسالتك';t.maxLength=1000;
+    const s=el('button',B+'background:#2b8a3e;margin-top:6px','إرسال');
+    s.onclick=async()=>{const v=t.value.trim();if(!v)return;s.disabled=true;
+      const msg={sid:id,text:v,created:firebase.firestore.FieldValue.serverTimestamp()};
+      if(isAdmin)Object.assign(msg,{from:'admin',seen:false});
+      try{await col().add(msg);t.value='';
+        if(isAdmin)notify(id,'رسالة من الإدارة','وصلتك رسالة جديدة. افتح البرنامج لقراءتها.');else pingAdmin();
+      }catch(e){alert('متبعتتش: '+(e.code||e.message))}
+      s.disabled=false};
+    body.append(L,t,s);refresh=()=>drawChat(L,id);refresh();
+  }
+  function inbox(){
+    const q=el('input','width:100%;box-sizing:border-box;padding:8px');q.placeholder='ابحث باسم الطالب أو البصمة لبدء محادثة';
+    const L=el('div','overflow:auto;max-height:60vh');
+    refresh=()=>{
+      L.textContent='';
+      const last={};list.forEach(m=>{if(!last[m.sid]||ms(m)>ms(last[m.sid]))last[m.sid]=m});
+      const v=q.value.trim();
+      const ids=v?students().filter(s=>(s.name+' '+(s.fp||'')).includes(v)).map(s=>s.id).slice(0,30):Object.keys(last).sort((a,b)=>ms(last[b])-ms(last[a]));
+      if(!ids.length)L.appendChild(el('p','',v?'مفيش طالب بالاسم ده.':'مفيش محادثات لسه.'));
+      ids.forEach(id=>{
+        const n=list.filter(m=>m.sid===id&&unread(m)).length,m=last[id];
+        const d=el('div','border:1px solid #ddd;border-radius:10px;padding:10px;margin-top:8px;cursor:pointer'+(n?';background:#fff5f5':''));
+        d.appendChild(el('b','display:block',nameOf(id)+(n?' ('+n+')':'')));
+        if(m)d.appendChild(el('small','color:#777;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis',m.reply||m.text));
+        d.onclick=()=>{cur=id;show()};L.appendChild(d);
+      });
+    };
+    q.oninput=()=>refresh();body.append(q,L);refresh();
+  }
+  function show(){
+    body.textContent='';
+    if(!isAdmin)return chatView(sid),markRead();
+    if(!cur)return inbox();
+    const back=el('button',B+'background:#0b7285','رجوع');back.onclick=()=>{cur=null;show()};
+    body.append(back,el('b','display:block;margin-top:8px',nameOf(cur)));
+    chatView(cur);markRead();
   }
   function open_(){
     box=el('div','position:fixed;inset:0;z-index:10000;background:#0007;display:flex;align-items:center;justify-content:center;padding:12px');
     const c=el('div','background:#fff;color:#14262b;border-radius:14px;padding:14px;width:100%;max-width:520px;max-height:88vh;overflow:auto;direction:rtl');
     const x=el('button',B+'background:#868e96;float:left','إغلاق');x.onclick=()=>{box.remove();box=null};
-    c.append(x,el('h3','margin:6px 0 10px',isAdmin?'رسائل الطلاب':'رسالة للإدارة'));
-    if(!isAdmin){
-      const t=el('textarea','width:100%;box-sizing:border-box;min-height:100px');t.placeholder='اكتب طلبك هنا';t.maxLength=1000;
-      const s=el('button',B+'background:#0b7285;margin-top:8px','إرسال');
-      s.onclick=async()=>{const v=t.value.trim();if(!v)return alert('اكتب رسالتك الأول.');s.disabled=true;
-        try{await col().add({sid,text:v,created:firebase.firestore.FieldValue.serverTimestamp()});t.value='';pingAdmin();alert('رسالتك وصلت ✓')}catch(e){alert('متبعتتش: '+(e.code||e.message))}
-        s.disabled=false};
-      c.append(t,s);
-    }
-    const L=el('div');L.id='msgList';c.appendChild(L);box.appendChild(c);document.body.appendChild(box);draw();
-    if(!isAdmin)list.filter(m=>m.reply&&!m.seen).forEach(m=>col().doc(m.id).update({seen:true}).catch(()=>{}));
+    body=el('div','clear:both');cur=null;
+    c.append(x,el('h3','margin:6px 0 10px',isAdmin?'رسائل الطلاب':'محادثة الإدارة'),body);
+    box.appendChild(c);document.body.appendChild(box);show();
   }
+  // opened from the student's page
+  window.openChat=id=>{if(!btnEl||!isAdmin)return;box?.remove();open_();cur=id;show()};
   auth.onAuthStateChanged(async user=>{
     const g=++gen;
-    if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];sid=null;
+    if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];sid=cur=null;
     if(!user)return;
     isAdmin=isAdminUid(user.uid);let q=col();
     if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended)return;sid=l.sid;q=q.where('sid','==',sid)}
     btnEl=el('button',B+'border-radius:24px;box-shadow:0 1px 4px #0003;order:1');
     btnEl.onclick=open_;label();topBar().appendChild(btnEl);
     off=q.onSnapshot(sn=>{
-      list=sn.docs.map(d=>({id:d.id,...d.data({serverTimestamps:'estimate'})})).sort((a,b)=>(b.created?.toMillis?.()||0)-(a.created?.toMillis?.()||0));
-      label();
-      if(box&&!(isAdmin&&box.contains(document.activeElement)&&document.activeElement.tagName==='TEXTAREA'))draw();
+      list=sn.docs.map(d=>({id:d.id,...d.data({serverTimestamps:'estimate'})}));
+      label();if(box){refresh();markRead()}
     },e=>console.error('messages',e));
   });
 })();
