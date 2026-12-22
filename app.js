@@ -55,18 +55,22 @@ async function notify(to,title,body){
   }catch(x){console.error('notify',x);return'fail'}
 }
 const notifyMsg=r=>r==='sent'?'\nوصل إشعار للطالب ✓':r==='nodevice'?'\n(الطالب لسه مفعلش الإشعارات على موبايله)':'\n(الإشعار متبعتش)';
+// an intern just sent a message: ask the relay to push a fixed alert to the admins' devices (never throws, never blocks)
+async function pingAdmin(){try{const token=await auth.currentUser.getIdToken();await fetch(NOTIFY_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token,action:'toAdmin'})})}catch(x){console.error('pingAdmin',x)}}
 async function relayCall(payload){
   const token=await auth.currentUser.getIdToken();
   const r=await fetch(NOTIFY_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token,...payload})});
   return r.json();
 }
 // do the students have push notifications on? returns {studentId:{on,total}} or null if the relay could not answer
+let lastRelayErr='';
 async function notifyStatus(ids){
   try{
-    if(!auth.currentUser||!isAdminUid(auth.currentUser.uid))return null;
+    if(!auth.currentUser||!isAdminUid(auth.currentUser.uid)){lastRelayErr='مش مسجل دخول كأدمن';return null}
     const j=await relayCall({action:'status',ids});
-    return j&&j.ok&&j.map?j.map:null;
-  }catch(x){console.error('status',x);return null}
+    if(j&&j.ok&&j.map)return j.map;
+    lastRelayErr=(j&&j.error)||'رد غير متوقع من الوسيط';return null;
+  }catch(x){console.error('status',x);lastRelayErr=String((x&&x.message)||x);return null}
 }
 const NST_NEEDS='لازم تحدّث الوسيط (Apps Script) بالكود الجديد الأول.';
 const nstText=x=>x?(x.on>0?'<b style="color:#2b8a3e">✔ مفعلة'+(x.on>1?' ('+x.on+' أجهزة)':'')+'</b>':'<span class="warn">✖ '+(x.total>0?'موقوفة':'غير مفعلة')+'</span>'):'—';
@@ -382,6 +386,7 @@ const ALIAS={'باطنة':'الباطنة العامة','تخدير':'العنا
 const RMAP=Object.fromEntries([...ROTS.map(n=>[rkey(n),n]),...Object.entries(ALIAS).map(([k,v])=>[rkey(k),v])]);
 const fixRot=n=>RMAP[rkey(n)]||String(n||'').trim();
 async function adminStart(){
+  pushInit(auth.currentUser.uid);   // the admin's own phone/browser can receive the intern-message alerts too
   [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
   try{REGN=(await all(db.collection('registrations'))).length}catch(x){REGN=0}
@@ -642,7 +647,7 @@ function students(mode,pre){
     return(mode==='ended'?ended():S.filter(s=>ev==='all'||(ev===''?stOf(s)==='active':stOf(s)===ev))).filter(s=>!u||s.uni===u).filter(s=>!mi||(mi==='nofp'?noFp(s):!isMail(s.mail))).filter(s=>!q||(s.name+' '+s.fp+' '+s.phone+' '+(s.extraPhones||[]).join(' ')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'))};
   // only 10 rows are shown at a time (previous / next); the Excel export above still exports the whole filtered list
   const PER=10;let pg=0;
-  const checkPush=async()=>{const l=getList();if(!l.length)return alert('اختار الطلبة الأول (بحث أو فلتر).');const m=await notifyStatus(l.map(s=>s.id));if(!m)return alert('الفحص ماشتغلش. '+NST_NEEDS);NST=m;show()};
+  const checkPush=async()=>{const l=getList();if(!l.length)return alert('اختار الطلبة الأول (بحث أو فلتر).');const m=await notifyStatus(l.map(s=>s.id));if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);NST=m;show()};
   const show=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value,mi=$('mi').value;
     if(mode!=='ended'&&!q&&!ev&&!u&&!mi){$('lst').innerHTML='<p>اكتب اسم أو رقم بصمة أو موبايل، أو اختار جامعة أو حالة عشان تظهر الأسماء.</p>';return}
     const list=getList(),pages=Math.max(1,Math.ceil(list.length/PER)),noMail=list.filter(x=>!isMail(x.mail)).length,noFpN=list.filter(noFp).length;pg=Math.min(pg,pages-1);
@@ -782,7 +787,7 @@ async function edit(student,pre,regId){
         ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>تقدر تعدل الشهر ورقم الوصل والتاريخ والمبلغ مباشرة في الجدول. لو الوصل بيغطي أكتر من شهر، تغيير رقمه أو تاريخه في شهر بيتغير في باقي شهوره. لو مبلغ الإيصال مضاعف لمبلغ الطالب الشهري بيتسجل تلقائيًا على شهور متتالية. ولو اخترت "أمر دفع" بيتسجل على فترة التدريب كلها بمبلغها كامل. اضغط "حفظ الطالب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطالب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطالب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
-    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش. '+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطالب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطالب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
+    +`<div class="row">${btn('حفظ الطالب',save,'p')}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطالب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطالب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student&&certUni(s)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{const p=await makeAccount(s);if(p)alert('كلمة السر المؤقتة للطالب '+s.name+': '+p)}):''}${student?btn('حذف الطالب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
     // start date / duration -> end date automatically; for a NEW student the rotations are laid out automatically too (editable afterwards)
     [['f_start',1],['f_dur',1],['f_sys',0],['f_year',0],['first',0]].forEach(([id,syncEnd])=>{const el=$(id);if(el)el.onchange=()=>{
       if($('first'))firstRot=$('first').value;if(id==='f_sys'||id==='f_year')firstRot='';
@@ -1149,7 +1154,7 @@ function topBar(){let b=document.getElementById('topbar');if(!b){b=document.crea
       const t=el('textarea','width:100%;box-sizing:border-box;min-height:100px');t.placeholder='اكتب طلبك هنا';t.maxLength=1000;
       const s=el('button',B+'background:#0b7285;margin-top:8px','إرسال');
       s.onclick=async()=>{const v=t.value.trim();if(!v)return alert('اكتب رسالتك الأول.');s.disabled=true;
-        try{await col().add({sid,text:v,created:firebase.firestore.FieldValue.serverTimestamp()});t.value='';alert('رسالتك وصلت ✓')}catch(e){alert('متبعتتش: '+(e.code||e.message))}
+        try{await col().add({sid,text:v,created:firebase.firestore.FieldValue.serverTimestamp()});t.value='';pingAdmin();alert('رسالتك وصلت ✓')}catch(e){alert('متبعتتش: '+(e.code||e.message))}
         s.disabled=false};
       c.append(t,s);
     }
