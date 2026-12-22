@@ -996,7 +996,7 @@ function absRot(students,month,monthly,daily){
 const absOver=(students,month,monthly,daily)=>absRot(students,month,monthly,daily).filter(o=>o.over);
 async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
   const inUni=s=>!uni||s?.uni===uni;
-  const duties=(kind==='duty'||kind==='dutyst')?await all(db.collection('duties').where('month','==',month)):[];
+  const duties=(kind==='duty'||kind==='dutyst'||kind==='noduty')?await all(db.collection('duties').where('month','==',month)):[];
   let head=[],rows=[],foot='';const by=(a,b)=>(a.uni||'').localeCompare(b.uni||'','ar')||a.name.localeCompare(b.name,'ar');
   const list=activeOnly().filter(inUni).sort(by);
   if(kind==='unpaid'){head=['الاسم','الجامعة','الموبايل','تنبيه'];rows=unpaid(month).filter(inUni).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو التكرم بسداد إيصال شهر '+month+'. شكرًا.'),'_blank')})])}
@@ -1021,7 +1021,14 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     head=['اسم الطالب','رقم البصمة','مجموعة الصباحي',...Array.from({length:nm},(_,i)=>'نبطشية '+(i+1))];
     rows=recs.map(({st,d})=>{const ds=d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date));
       return[esc(st?.name||''),esc(st?.fp||''),GN[d.group]||'—',...Array.from({length:nm},(_,i)=>ds[i]?dmy(ds[i].date)+' ('+(ds[i].type==='mid'?'ميد':'مبيت')+')':'')]})}
-  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات الطلاب (المجموعة والتواريخ)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
+  if(kind==='noduty'){
+    // active interns whose training covers the month and who have no duties saved for it
+    const has=new Set(duties.filter(d=>(d.duties||[]).length).map(d=>d.sid));
+    const elig=list.filter(s=>!s.start||inTraining(s,month)),miss=elig.filter(s=>!has.has(s.id));
+    head=['الاسم','رقم البصمة','الجامعة','الموبايل','الروتيشن في الشهر','تنبيه'];
+    rows=miss.map(s=>[esc(s.name),esc(s.fp),esc(s.uni),esc(s.phone),esc(rotAt(s.rotations,month+'-15')),btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو التكرم بتسجيل نبطشيات شهر '+month+' على البرنامج. شكرًا.'),'_blank')})]);
+    foot=`<b>لم يسجلوا: ${miss.length} من ${elig.length} طالب نشط في الشهر ده · سجلوا: ${elig.length-miss.length}</b>`}
+  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات الطلاب (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div><p>${month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 /* ---------- accounts and import ---------- */
