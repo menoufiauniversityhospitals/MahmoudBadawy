@@ -389,6 +389,7 @@ const fixRot=n=>RMAP[rkey(n)]||String(n||'').trim();
 async function adminStart(){
   pushInit(auth.currentUser.uid);   // the admin's own phone/browser can receive the intern-message alerts too
   [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
+  setTimeout(()=>autoMessages().catch(e=>console.error('auto',e)),4000);
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
   try{REGN=(await all(db.collection('registrations'))).length}catch(x){REGN=0}
   home();
@@ -1454,3 +1455,39 @@ auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});live
     off=q.onSnapshot(sn=>{list=sn.docs.map(d=>({id:d.id,...d.data({serverTimestamps:'estimate'})}));label();if(box)draw()},e=>console.error('swaps',e));
   });
 })();
+
+/* ---------- automatic messages: sent when an admin opens the program, once each (remembered in meta) ---------- */
+// marks the keys as sent and returns only the ones nobody has sent yet (safe with two admins at once)
+async function claim(doc,items){
+  const ref=db.collection('meta').doc(doc);
+  return db.runTransaction(async t=>{
+    const d=await t.get(ref),have=new Set(d.exists?d.data().k||[]:[]),fresh=items.filter(x=>!have.has(x.key));
+    if(fresh.length)t.set(ref,{k:[...have,...fresh.map(x=>x.key)]});
+    return fresh;
+  });
+}
+async function sendAuto(doc,title,items){
+  if(!items.length)return 0;
+  const fresh=await claim(doc,items),push={};let n=0;
+  for(const x of fresh){
+    try{await db.collection('messages').add({sid:x.sid,text:x.text,from:'admin',seen:false,created:firebase.firestore.FieldValue.serverTimestamp()});n++;(push[x.text]=push[x.text]||[]).push(x.sid)}
+    catch(e){console.error('auto',e);await db.collection('meta').doc(doc).update({k:firebase.firestore.FieldValue.arrayRemove(x.key)}).catch(()=>{})}
+  }
+  for(const[text,ids]of Object.entries(push))for(let i=0;i<ids.length;i+=100)await notify(ids.slice(i,i+100),title,text.slice(0,200));
+  return n;
+}
+async function autoMessages(){
+  await syncTime(auth.currentUser.uid).catch(()=>{});
+  const day=today(),month=thisMonth(),active=activeOnly();let n=0;
+  // 1) unpaid: first week of the month; students waiting for a receipt approval are skipped
+  if(+day.slice(8)<=7){const waiting=new Set(R.map(r=>r.sid));
+    n+=await sendAuto('auto_pay_'+month,'تذكير بالسداد',unpaid(month).filter(s=>!waiting.has(s.id)).map(s=>({key:s.id,sid:s.id,text:'تذكير: لم يتم تسجيل إيصال شهر '+month+'. نرجو السداد وإرسال الإيصال من البرنامج.'})))}
+  // 2) a rotation that started during the last 7 days
+  const from=new Date(Date.parse(day)-6*864e5).toISOString().slice(0,10);
+  n+=await sendAuto('auto_rot','روتيشن جديد',active.flatMap(s=>(s.rotations||[]).filter(r=>r.start>=from&&r.start<=day).map(r=>({key:s.id+'_'+r.start,sid:s.id,text:'بدأ روتيشن '+r.name+' من '+dmy(r.start)+' إلى '+dmy(r.end)+'. بالتوفيق.'}))));
+  // 3) absence over the limit: once, and again only if the excess grows
+  const lo=active.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
+  const[mon,daily]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
+  n+=await sendAuto('auto_abs','تنبيه غياب',absOver(active,month,mon,daily).map(o=>({key:o.s.id+'_'+o.label+'_'+o.excess,sid:o.s.id,text:'تنبيه: غيابك في '+o.label+' وصل '+(o.am+o.duty)+' أيام، والحد المسموح '+o.limit+'. برجاء مراجعة الإدارة.'})));
+  if(n)alert('اتبعتت '+n+' رسالة تلقائية للطلاب ✓');
+}
