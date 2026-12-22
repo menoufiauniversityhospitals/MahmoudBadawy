@@ -460,7 +460,7 @@ async function homeExtra(){
     const[mon,day]=await Promise.all([all(db.collection('absences').where('monthly','==',true)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
     over=absOver(sts,month,mon,day).length}catch(e){console.error('home',e)}
   if(CURTAB!=='home'||document.getElementById('homeX'))return;
-  $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="row noprint">'+btn('تعدوا حد الغياب: '+over,()=>report('abslimit'))+btn('تدريبهم هيخلص خلال 30 يوم: '+endingSoon().length,()=>report('ending'))+btn('رسائل جديدة: '+(window.unreadChats?.()||0),()=>window.openInbox?.())+btn('💾 نسخة احتياطية',backup)+btn('📜 سجل التعديلات',auditView)+'</div>');
+  $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="row noprint">'+btn('تعدوا حد الغياب: '+over,()=>report('abslimit'))+btn('تدريبهم هيخلص خلال 30 يوم: '+endingSoon().length,()=>report('ending'))+btn('رسائل جديدة: '+(window.unreadChats?.()||0),()=>window.openInbox?.())+btn('💾 نسخة احتياطية',backup)+btn('♻️ استرجاع نسخة',restoreBackup)+btn('📜 سجل التعديلات',auditView)+'</div>');
 }
 const saveLists=()=>db.collection('meta').doc('lists').set({unis:L.unis,rots:L.rots});
 const active=()=>S.filter(s=>!s.evacuated);
@@ -1499,4 +1499,37 @@ async function autoMessages(){
   // 3) absence over the limit
   n+=await absCheck(month);
   if(n)alert('اتبعتت '+n+' رسالة تلقائية للطلاب ✓');
+}
+
+/* ---------- restore from a backup file: never deletes anything ---------- */
+function restoreBackup(){
+  const inp=document.createElement('input');inp.type='file';inp.accept='.json';
+  inp.onchange=async()=>{
+    try{
+      const data=JSON.parse(await inp.files[0].text());
+      if(!Array.isArray(data.students))throw new Error('ده مش ملف نسخة احتياطية.');
+      const fp=prompt('لاسترجاع طالب واحد اكتب رقم بصمته. ولاسترجاع كل المحذوف سيبها فاضية:','');if(fp===null)return;
+      let only=null;
+      if(fp.trim()){const s=data.students.find(x=>digits(x.fp)===digits(fp));if(!s)throw new Error('البصمة دي مش في النسخة.');only=s.id}
+      const revive=v=>Array.isArray(v)?v.map(revive):v&&typeof v==='object'?('seconds'in v&&'nanoseconds'in v?new firebase.firestore.Timestamp(v.seconds,v.nanoseconds):Object.fromEntries(Object.entries(v).map(([k,x])=>[k,revive(x)]))):v;
+      const ops=[],count={},linked=new Set((await all(db.collection('logins'))).map(l=>l.sid));
+      for(const c of['students','notes','duties','absences','logins','fpmap','meta']){
+        const have=new Set((await all(db.collection(c))).map(d=>d.id));
+        for(const{id,...d}of data[c]||[]){
+          if(have.has(id))continue;
+          if(only){const owner=c==='students'||c==='notes'?id:c==='fpmap'?null:d.sid;
+            if(c==='fpmap'){if(id!==data.students.find(s=>s.id===only).loginFp)continue}else if(owner!==only)continue}
+          // never bring back an old account for a student who already has a newer one
+          if(c==='logins'&&linked.has(d.sid))continue;
+          ops.push([db.collection(c).doc(id),revive(d)]);count[c]=(count[c]||0)+1;
+        }
+      }
+      if(!ops.length)return alert('مفيش حاجة محذوفة تسترجع.');
+      const AR={students:'طلاب',notes:'ملاحظات',duties:'نبطشيات',absences:'غياب',logins:'حسابات',fpmap:'يوزرات',meta:'إعدادات'};
+      if(!confirm('هيرجع:\n'+Object.entries(count).map(([c,n])=>AR[c]+': '+n).join('\n')+'\n\nأي غياب أو نبطشية لغيتها بعد تاريخ النسخة هترجع. تكمل؟'))return;
+      for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(([r,d])=>b.set(r,d));await b.commit()}
+      alert('تم الاسترجاع ✓');location.reload();
+    }catch(x){console.error(x);alert('الاسترجاع وقف: '+(x.code||x.message))}
+  };
+  inp.click();
 }
