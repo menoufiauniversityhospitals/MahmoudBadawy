@@ -1210,7 +1210,10 @@ function topBar(){let b=document.getElementById('topbar');if(!b){b=document.crea
     if(!isAdmin)return chatView(sid),markRead();
     if(!cur)return inbox();
     const back=el('button',B+'background:#0b7285','رجوع');back.onclick=()=>{cur=null;show()};
-    body.append(back,el('b','display:block;margin-top:8px',nameOf(cur)));
+    const st=students().find(x=>x.id===cur);
+    const go=el('button',B+'background:#e67700;margin-inline-start:8px','فتح صفحة الطالب');
+    go.onclick=()=>{box.remove();box=null;edit(st)};
+    body.append(back,...(st?[go]:[]),el('b','display:block;margin-top:8px',nameOf(cur)));
     chatView(cur);markRead();
   }
   function open_(){
