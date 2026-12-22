@@ -83,9 +83,13 @@ let lastRelayErr='';
 async function notifyStatus(ids){
   try{
     if(!auth.currentUser||!isAdminUid(auth.currentUser.uid)){lastRelayErr='مش مسجل دخول كأدمن';return null}
-    const j=await relayCall({action:'status',ids});
-    if(j&&j.ok&&j.map)return j.map;
-    lastRelayErr=(j&&j.error)||'رد غير متوقع من الوسيط';return null;
+    // the relay answers for at most 300 ids per call
+    const map={};
+    for(let i=0;i<ids.length;i+=300){
+      const j=await relayCall({action:'status',ids:ids.slice(i,i+300)});
+      if(!(j&&j.ok&&j.map)){lastRelayErr=(j&&j.error)||'رد غير متوقع من الوسيط';return null}
+      Object.assign(map,j.map)}
+    return map;
   }catch(x){console.error('status',x);lastRelayErr=String((x&&x.message)||x);return null}
 }
 const NST_NEEDS='لازم تحدّث الوسيط (Apps Script) بالكود الجديد الأول.';
