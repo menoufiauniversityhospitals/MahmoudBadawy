@@ -1082,12 +1082,98 @@ function absRot(students,month,monthly,daily){
       out.push({s,type:'روتيشن',label:r.name+' ('+dmy(r.start)+' ← '+dmy(r.end)+')',rname:r.name,am,duty,limit,n,over:am+duty>limit,excess:Math.max(0,am+duty-limit)})}}
   return out}
 const absOver=(students,month,monthly,daily)=>absRot(students,month,monthly,daily).filter(o=>o.over);
+/* ---------- paid / unpaid receipts report: its own layout, print style and Excel file ---------- */
+// the rotation(s) the student is in during that month
+const monthRot=(s,m)=>[...new Set((s.rotations||[]).filter(r=>r.name&&r.start&&r.end&&r.start<=m+'-31'&&r.end>=m+'-01').sort((a,b)=>a.start.localeCompare(b.start)).map(r=>r.name))].join(' ← ')||'بدون روتيشن';
+const monthName=m=>new Date(m+'-15T12:00:00').toLocaleDateString('ar-EG',{month:'long',year:'numeric'});
+const PAY_CSS=`#payrep{--a:#0b7285}
+#payrep .hd{background:linear-gradient(135deg,#0b7285,#3b9db0);color:#fff;border-radius:14px;padding:14px 16px;text-align:center}
+#payrep.un .hd{background:linear-gradient(135deg,#a61e4d,#d6336c)}#payrep.un{--a:#a61e4d}
+#payrep .hd h3{margin:0;font-size:20px}#payrep .hd div{font-size:13px;opacity:.92;margin-top:4px}
+#payrep .kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:10px 0}
+#payrep .kp>div{border:1px solid #d5e0e3;border-top:4px solid var(--a);border-radius:10px;padding:8px;text-align:center;background:#fff;color:#14262b}
+#payrep .kp b{display:block;font-size:22px;color:var(--a)}#payrep .kp span{font-size:12px}
+#payrep .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+#payrep .chips span{background:#e3f2f5;color:#14262b;border-radius:20px;padding:4px 12px;font-size:13px}
+#payrep .tw{overflow-x:auto}#payrep table{width:100%;border-collapse:collapse;background:#fff;color:#14262b;font-size:13px}
+#payrep th{background:var(--a);color:#fff;padding:8px 6px;border:1px solid var(--a);white-space:nowrap}
+#payrep td{padding:6px;border:1px solid #cfdadd;text-align:center}
+#payrep td:nth-child(2){text-align:right;font-weight:700}
+#payrep tbody tr:nth-child(even){background:#f4f8f9}
+#payrep .rt{display:inline-block;background:#e3f2f5;border-radius:8px;padding:2px 8px;font-weight:700}
+#payrep .wait{display:inline-block;background:#fef3c7;color:#92400e;border-radius:8px;padding:2px 8px}
+#payrep tr.tot td{font-weight:800;background:#e3f2f5}
+@media print{@page{size:A4 landscape;margin:10mm}
+body:has(#payrep)>*:not(#app),body:has(#payrep) header,body:has(#payrep) nav,body:has(#payrep) .noprint{display:none!important}
+body:has(#payrep){background:#fff!important;margin:0!important}
+body:has(#payrep) .wrap,body:has(#payrep) main,body:has(#payrep) .c{display:block!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;max-width:none!important;width:100%!important}
+body:has(#payrep) .c>h2{display:none!important}
+#payrep,#payrep *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#payrep .tw{overflow:visible!important}#payrep table{font-size:11px}#payrep tr{break-inside:avoid}#payrep thead{display:table-header-group}}`;
+function payData(kind,month,uni){
+  const inUni=s=>!uni||s.uni===uni;
+  const paid=S.filter(s=>inUni(s)&&s.pays?.[month]),not=unpaid(month).filter(inUni);
+  const list=(kind==='paid'?paid:not).map(s=>({s,rot:monthRot(s,month),p:s.pays?.[month],
+    wait:R.some(r=>r.sid===s.id&&Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i)).includes(month))}))
+    .sort((a,b)=>a.rot.localeCompare(b.rot,'ar')||(a.s.name||'').localeCompare(b.s.name||'','ar'));
+  const rots={};list.forEach(x=>rots[x.rot]=(rots[x.rot]||0)+1);
+  const total=paid.reduce((a,s)=>a+(+s.pays[month].amount||0),0),all_=paid.length+not.length;
+  return{kind,month,uni,list,rots,total,paid:paid.length,not:not.length,pct:all_?Math.round(paid.length/all_*100):0,
+    title:kind==='paid'?'تقرير المسددين':'تقرير غير المسددين',
+    sub:'إيصالات شهر '+monthName(month)+' · '+(uni||'كل الجامعات')+' · بتاريخ '+dmy(today())};
+}
+function payHtml(d){
+  if(!document.getElementById('paycss')){const st=document.createElement('style');st.id='paycss';st.textContent=PAY_CSS;document.head.appendChild(st)}
+  const paid=d.kind==='paid';
+  const head=['م','اسم الطالب','رقم البصمة','الجامعة','الروتيشن',...(paid?['رقم الوصل','تاريخ الوصل','المبلغ']:['الموبايل','ملاحظة'])];
+  const rows=d.list.map(({s,rot,p,wait},i)=>{
+    const c=[i+1,esc(s.name),esc(s.fp||'—'),esc(s.uni||'—'),'<span class="rt">'+esc(rot)+'</span>',
+      ...(paid?[esc(p.receipt),dmy(p.date),money(p.amount)]:[esc(s.phone||'—'),wait?'<span class="wait">مستني التأكيد</span>':''])];
+    const wa=paid?'':'<td class="noprint">'+btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو التكرم بسداد إيصال شهر '+d.month+'. شكرًا.'),'_blank')})+'</td>';
+    return'<tr>'+c.map(x=>'<td>'+x+'</td>').join('')+wa+'</tr>'}).join('');
+  const kp=(v,l)=>'<div><b>'+v+'</b><span>'+l+'</span></div>';
+  return`<div id="payrep" class="${paid?'':'un'}"><div class="hd"><h3>${d.title}</h3><div>برنامج أطباء الامتياز — المستشفيات الجامعية بالمنوفية</div><div>${esc(d.sub)}</div></div>
+  <div class="kp">${kp(d.paid,'المسددين')}${kp(d.not,'غير المسددين')}${kp(d.pct+'%','نسبة السداد')}${kp(money(d.total),'إجمالي المحصل')}</div>
+  ${d.list.length?`<div class="chips">${Object.entries(d.rots).map(([r,n])=>'<span>'+esc(r)+': <b>'+n+'</b></span>').join('')}</div>
+  <div class="tw"><table><thead><tr>${head.map(h=>'<th>'+h+'</th>').join('')}${paid?'':'<th class="noprint">تنبيه</th>'}</tr></thead><tbody>${rows}${paid?'<tr class="tot"><td colspan="7">الإجمالي</td><td>'+money(d.total)+'</td></tr>':''}</tbody></table></div>`:'<p>لا توجد بيانات.</p>'}</div>
+  <div class="row noprint">${btn('طباعة',()=>print())}${btn('تصدير Excel',()=>payExcel(d))}</div>`;
+}
+async function buildPayBook(E,d){
+  const paid=d.kind==='paid',wb=new E.Workbook(),main=paid?'FF0B7285':'FFA61E4D';
+  const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}}),line={style:'thin',color:{argb:'FFB8C4C8'}},bd={top:line,left:line,bottom:line,right:line};
+  const mid={horizontal:'center',vertical:'middle',wrapText:true};
+  const sheet=(name,title,head,widths,rows,totalRow)=>{
+    const ws=wb.addWorksheet(name,{views:[{rightToLeft:true,state:'frozen',ySplit:4}]}),n=head.length;
+    widths.forEach((w,i)=>ws.getColumn(i+1).width=w);
+    const band=(r,text,size,bg,fg,h)=>{ws.mergeCells(r,1,r,n);const c=ws.getCell(r,1);c.value=text;c.font={name:'Arial',size,bold:true,color:{argb:fg}};c.fill=fill(bg);c.alignment=mid;ws.getRow(r).height=h};
+    band(1,title,18,main,'FFFFFFFF',34);band(2,d.sub,11,'FFE3F2F5','FF14262B',22);
+    band(3,'المسددين: '+d.paid+'   |   غير المسددين: '+d.not+'   |   نسبة السداد: '+d.pct+'%   |   إجمالي المحصل: '+money(d.total),11,'FFF6F9FA','FF14262B',22);
+    const put=(r,vals,style)=>vals.forEach((v,i)=>{const c=ws.getCell(r,i+1);c.value=v;c.border=bd;c.alignment=mid;c.font={name:'Arial',size:11};style(c,i)});
+    put(4,head,c=>{c.font={name:'Arial',size:11,bold:true,color:{argb:'FFFFFFFF'}};c.fill=fill(main)});ws.getRow(4).height=24;
+    rows.forEach((v,k)=>{put(5+k,v,(c,i)=>{if(k%2)c.fill=fill('FFF4F8F9');if(typeof v[i]==='number'&&head[i]==='المبلغ')c.numFmt='#,##0'});ws.getRow(5+k).height=21});
+    if(totalRow)put(5+rows.length,totalRow,(c,i)=>{c.font={name:'Arial',size:12,bold:true};c.fill=fill('FFE3F2F5');if(head[i]==='المبلغ')c.numFmt='#,##0'});
+    ws.autoFilter={from:{row:4,column:1},to:{row:4+rows.length,column:n}};
+    ws.pageSetup={paperSize:9,orientation:n>3?'landscape':'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'4:4',margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}};
+  };
+  sheet(paid?'المسددين':'غير المسددين',d.title,
+    ['م','اسم الطالب','رقم البصمة','الجامعة','الروتيشن',...(paid?['رقم الوصل','تاريخ الوصل','المبلغ']:['الموبايل','ملاحظة'])],
+    [6,34,13,32,24,...(paid?[14,15,13]:[16,18])],
+    d.list.map(({s,rot,p,wait},i)=>[i+1,s.name||'',String(s.fp||''),s.uni||'',rot,...(paid?[String(p.receipt||''),dmy(p.date),+p.amount||0]:[String(s.phone||''),wait?'مستني التأكيد':''])]),
+    paid?['','الإجمالي','','','','','',d.total]:null);
+  sheet('ملخص الروتيشنات','ملخص حسب الروتيشن',['م','الروتيشن','عدد الطلبة'],[8,44,18],Object.entries(d.rots).map(([r,n],i)=>[i+1,r,n]),['','الإجمالي',d.list.length]);
+  return wb;
+}
+async function payExcel(d){
+  if(!d.list.length)return alert('مفيش طلبة في التقرير.');
+  const buf=await(await buildPayBook(await loadExcelJS(),d)).xlsx.writeBuffer();
+  const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  const a=document.createElement('a');a.href=url;a.download=d.kind+'-'+d.month+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+}
 async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
   const inUni=s=>!uni||s?.uni===uni;
   const duties=(kind==='duty'||kind==='dutyst'||kind==='noduty')?await all(db.collection('duties').where('month','==',month)):[];
   let head=[],rows=[],foot='',remind=null;const by=(a,b)=>(a.uni||'').localeCompare(b.uni||'','ar')||a.name.localeCompare(b.name,'ar');
   const list=activeOnly().filter(inUni).sort(by);
-  if(kind==='unpaid'){head=['الاسم','الجامعة','الموبايل','تنبيه'];rows=unpaid(month).filter(inUni).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو التكرم بسداد إيصال شهر '+month+'. شكرًا.'),'_blank')})])}
   if(kind==='never'){
     // active interns whose training has started and who have no receipt recorded for any month
     head=['الاسم','رقم البصمة','الجامعة','الموبايل','بداية التدريب','ملاحظة','تنبيه'];
@@ -1099,7 +1185,6 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     rows=list.filter(s=>temp.has(s.id)||!has.has(s.id)).map(s=>[esc(s.name),esc(s.fp),esc(s.uni),esc(s.phone),has.has(s.id)?'لسه معملش كلمة سر':'ملوش حساب',btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو الدخول على برنامج أطباء الامتياز وعمل كلمة سر جديدة. شكرًا.'),'_blank')})])}
   if(kind==='ending'){head=['الاسم','الجامعة','الموبايل','النهاية','شهور بدون إيصال',''];
     rows=endingSoon().filter(inUni).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),dmy(s.end),missingMonths(s).join('، ')||'✔ مسدد',btn('فتح',()=>edit(s))])}
-  if(kind==='paid'){head=['الاسم','الجامعة','الوصل','المبلغ'];const p=S.filter(inUni).sort(by).filter(s=>s.pays?.[month]);rows=p.map(s=>[esc(s.name),esc(s.uni),esc(s.pays[month].receipt),money(s.pays[month].amount)]);foot=`<b>الإجمالي: ${money(p.reduce((a,s)=>a+ +s.pays[month].amount,0))}</b>`}
   if(kind==='uni'){head=['الجامعة','العدد'];const al=activeOnly().filter(inUni),c={};al.forEach(s=>c[s.uni||'—']=(c[s.uni||'—']||0)+1);rows=Object.entries(c).map(([u,n])=>[esc(u),n]);foot=`<b>الإجمالي (النشطين فقط): ${al.length}</b>`}
   if(kind==='all'){head=['الاسم','الجامعة','البداية','النهاية'];rows=list.map(s=>[esc(s.name),esc(s.uni),dmy(s.start),dmy(s.end)])}
   if(kind==='rot'){head=['الروتيشن','الاسم','الجامعة','من','إلى'];rows=list.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.start.slice(0,7)<=month&&r.end.slice(0,7)>=month).map(r=>[esc(r.name),esc(s.name),esc(s.uni),dmy(r.start),dmy(r.end)])).sort((a,b)=>a[0].localeCompare(b[0],'ar'))}
@@ -1134,7 +1219,8 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     const ids=to.map(s=>s.id);let failed=0;
     for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);if(await notify(part,'تذكير من الإدارة',text)==='fail')failed+=part.length}
     alert(failed?'متبعتش لـ '+failed+' طالب.':'اتبعت ✓\nبيوصل بس للي مفعلين الإشعارات.')},'p')+'</div>'}
-  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات الطلاب (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div><p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar()));
+  const pay=kind==='paid'||kind==='unpaid';
+  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع الطلاب'],['rot','حسب الروتيشن'],['status','حسب حالة الطالب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات الطلاب (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 /* ---------- accounts and import ---------- */
