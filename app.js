@@ -1125,13 +1125,13 @@ const PAY_CSS=`#payrep{--a:#0b7285}
 #payrep table{border:2px solid #222!important}
 #payrep th,#payrep td{border:1px solid #444!important}
 #payrep tr.nu td{border-top:3px solid #222!important}
-@media print{@page{size:A4 landscape;margin:10mm}
+@media print{@page{size:A4 portrait;margin:8mm}
 body:has(#payrep)>*:not(#app),body:has(#payrep) header,body:has(#payrep) nav,body:has(#payrep) .noprint{display:none!important}
 body:has(#payrep){background:#fff!important;margin:0!important}
 body:has(#payrep) .wrap,body:has(#payrep) main,body:has(#payrep) .c{display:block!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;max-width:none!important;width:100%!important}
 body:has(#payrep) .c>h2{display:none!important}
 #payrep,#payrep *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-#payrep .tw{overflow:visible!important;border:0!important}#payrep table{font-size:11px;border-collapse:collapse!important}#payrep tr{break-inside:avoid}#payrep thead{display:table-header-group}}`;
+#payrep .tw{overflow:visible!important;border:0!important}#payrep table{font-size:10.5px;border-collapse:collapse!important}#payrep th,#payrep td{padding:4px 3px!important;white-space:normal!important}#payrep .rt{background:none;padding:0}#payrep tr{break-inside:avoid}#payrep thead{display:table-header-group}}`;
 function payData(kind,month,uni){
   const inUni=s=>!uni||s.uni===uni;
   const paid=S.filter(s=>inUni(s)&&s.pays?.[month]),not=unpaid(month).filter(inUni);
@@ -1175,7 +1175,7 @@ async function buildPayBook(E,d){
     rows.forEach((v,k)=>{put(5+k,v,(c,i)=>{if(k%2)c.fill=fill('FFF4F8F9');if(typeof v[i]==='number'&&head[i]==='المبلغ')c.numFmt='#,##0'});ws.getRow(5+k).height=21});
     if(totalRow)put(5+rows.length,totalRow,(c,i)=>{c.font={name:'Arial',size:12,bold:true};c.fill=fill('FFE3F2F5');if(head[i]==='المبلغ')c.numFmt='#,##0'});
     ws.autoFilter={from:{row:4,column:1},to:{row:4+rows.length,column:n}};
-    ws.pageSetup={paperSize:9,orientation:n>3?'landscape':'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'4:4',margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}};
+    ws.pageSetup={paperSize:9,orientation:'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'4:4',margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}};
   };
   sheet(paid?'المسددين':'غير المسددين',d.title,
     ['م','اسم الطالب','رقم البصمة','الجامعة','الروتيشن',...(paid?['رقم الوصل','المبلغ']:['الموبايل','ملاحظة'])],
