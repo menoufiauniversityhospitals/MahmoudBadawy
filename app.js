@@ -269,7 +269,9 @@ async function loadCoords(){
   try{const d=await one('meta','coordinators');CO=Object.fromEntries((d?.list||[]).map(x=>[rkey(x.rot),x.text]))}catch(x){console.error('coordinators',x);CO={}}
 }
 // escaped text with phone numbers turned into call links
-const coHtml=rot=>{const v=CO[rkey(rot)];return v?v.split('\n').map(l=>esc(l).replace(/\+?\d{10,14}/g,n=>'<a href="tel:'+n+'" dir="ltr">'+n+'</a>')).join('<br>'):''};
+// every name gets "د/" unless it already starts with a title; a line may hold several names separated by commas
+const drName=p=>{p=p.trim();return !/[A-Za-z\u0621-\u064A]/.test(p)||/^((أ|ا)\s*\.?\s*د|د|أ|م)\s*[\/\\.]|^(دكتور|الدكتور)/.test(p)?p:'د/ '+p};
+const coHtml=rot=>{const v=CO[rkey(rot)];return v?v.split(/\n|[،,]/).map(x=>x.trim()).filter(Boolean).map(l=>esc(drName(l)).replace(/\+?\d{10,14}/g,n=>'<a href="tel:'+n+'" dir="ltr">'+n+'</a>')).join('<br>'):''};
 async function coordinatorsPage(){
   await loadCoords();
   const names=[...new Map([...ROTS,...L.rots].map(n=>[rkey(n),n])).values()];
