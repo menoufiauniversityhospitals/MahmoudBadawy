@@ -263,6 +263,22 @@ function adminDutyForm(sid,month,cur,rots){
       await db.collection('duties').doc(sid+'_'+month).set({sid,month,group,duties});rows=duties;alert('تم الحفظ ✓'+notifyMsg(await notify(sid,'تحديث في نبطشياتك','قام المسئول بتعديل نبطشياتك لشهر '+month+'. افتح البرنامج للتفاصيل.')));draw()},'p')}</div>`};
   draw();
 }
+/* ---------- rotation coordinators: admin writes them in meta/coordinators, every student can read that one doc ---------- */
+let CO={};   // rotation key (spelling-insensitive) -> text, one coordinator per line
+async function loadCoords(){
+  try{const d=await one('meta','coordinators');CO=Object.fromEntries((d?.list||[]).map(x=>[rkey(x.rot),x.text]))}catch(x){console.error('coordinators',x);CO={}}
+}
+// escaped text with phone numbers turned into call links
+const coHtml=rot=>{const v=CO[rkey(rot)];return v?v.split('\n').map(l=>esc(l).replace(/\+?\d{10,14}/g,n=>'<a href="tel:'+n+'" dir="ltr">'+n+'</a>')).join('<br>'):''};
+async function coordinatorsPage(){
+  await loadCoords();
+  const names=[...new Map([...ROTS,...L.rots].map(n=>[rkey(n),n])).values()];
+  page('home',()=>card('منسقي الروتيشنات','<p>اكتب تحت كل روتيشن اسم المنسق ورقمه، كل منسق في سطر. سيب الخانة فاضية لو مفيش.</p>'
+    +names.map((n,i)=>`<label>${esc(n)}<textarea class="coi" data-i="${i}" rows="2" maxlength="300" placeholder="د/ الاسم - 01000000000">${esc(CO[rkey(n)]||'')}</textarea></label>`).join('')
+    +`<div class="row">${btn('حفظ المنسقين',async()=>{
+      const list=[...document.querySelectorAll('.coi')].map(e=>({rot:names[+e.dataset.i],text:e.value.split('\n').map(digits).filter(Boolean).join('\n')})).filter(x=>x.text);
+      await db.collection('meta').doc('coordinators').set({list});await loadCoords();alert('تم الحفظ ✓')},'p')}${btn('رجوع للرئيسية',home)}</div>`));
+}
 /* ---------- student ---------- */
 function mailGate(s,sid){
   acts={};
@@ -310,6 +326,7 @@ async function studentStart(sid){
   const go=async tab=>{
     shell(s.name,[['home','الرئيسية'],['duty','النبطشيات'],['pay','الإيصالات'],['rot','الروتيشن'],['abs','الغياب'],['me','بياناتي']].map(([k,l])=>[k,l,()=>go(k)]),tab);
     const m=$('m');
+    if(tab==='home'||tab==='rot')await loadCoords();
     if(tab==='home'){
       await syncTime(auth.currentUser.uid);
       const t=today(),tm=thisMonth(),nm=nextMonth(),WD=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
@@ -333,7 +350,7 @@ async function studentStart(sid){
           html+=card('الغياب المسموح',row(esc(o.rname),'<b>'+used+' / '+o.limit+'</b>')+bar(pct,o.over?'#dc2626':pct>=75?'#f59e0b':'var(--pri)')+(o.over?'<p class="warn">متجاوز بـ '+o.excess+' يوم. كلم مسئول أطباء الامتياز.</p>':''))}
       }catch(x){console.error(x)}
       if(cr){const tot=dd(cr.start,cr.end),el=Math.min(tot,dd(cr.start,t)),N=Math.max(1,Math.round(tot/30.44)),X=Math.min(N,Math.floor((el-1)/30.44)+1);
-        html+=card('الروتيشن الحالي',row(esc(cr.name),'شهر '+X+' من '+N)+bar(Math.round(el/tot*100),'var(--pri)')+'<p>من '+dmy(cr.start)+' إلى '+dmy(cr.end)+'</p>')}
+        html+=card('الروتيشن الحالي',row(esc(cr.name),'شهر '+X+' من '+N)+bar(Math.round(el/tot*100),'var(--pri)')+'<p>من '+dmy(cr.start)+' إلى '+dmy(cr.end)+'</p>'+(coHtml(cr.name)?'<p><b>منسق الروتيشن:</b><br>'+coHtml(cr.name)+'</p>':''))}
       else html+=card('الروتيشن الحالي','<p>مفيش روتيشن حالي.</p>');
       m.innerHTML=html;
     }
@@ -350,7 +367,7 @@ async function studentStart(sid){
       ${btn('إرسال للتأكيد',async()=>{const month=$('pm').value,receipt=digits($('pr').value),date=$('pd').value,amount=+$('pa').value;if(!month||!receipt||!date||!(amount>0))return alert('املا كل الخانات.');const f=+s.fee||0,n=+$('pn').value||1;if(f&&amount!==f*n)return alert('المبلغ المطلوب '+money(f*n)+(n>1?' لـ'+n+' شهور.':'.'));const ms=Array.from({length:n},(_,i)=>addMonth(month,i)),pend=new Set(reqs.filter(r=>r.status==='pending').flatMap(r=>Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i))));if(ms.some(x=>s.pays?.[x]||pend.has(x)))return alert('واحد من الشهور دي متسجل أو مستني التأكيد.');if(!isOrder(receipt)&&(Object.values(s.pays||{}).some(p=>norm(p.receipt)===norm(receipt))||reqs.some(r=>r.status!=='no'&&norm(r.receipt)===norm(receipt))))return alert('رقم الوصل ده متسجل قبل كده. راجعي الرقم.');await db.collection('requests').add({sid,name:s.name,month,receipt,date,amount,status:'pending',n});await go('pay')},'p')}`)
       +card('إيصالاتي',table(['الشهر','الوصل','المبلغ','الحالة'],[...reqs.map(r=>[monthLabel(r),esc(r.receipt),money(r.amount),r.status==='no'?'<span class="warn">مرفوض: '+esc(r.reason)+'</span>':'مستني التأكيد']),...Object.entries(s.pays||{}).sort().reverse().map(([k,p])=>[k,esc(p.receipt),money(p.amount),'متأكد ✓'])]));
     }
-    if(tab==='rot')m.innerHTML=card('الروتيشنات',table(['الروتيشن','من','إلى'],(s.rotations||[]).map(r=>[esc(r.name),dmy(r.start),dmy(r.end)])));
+    if(tab==='rot')m.innerHTML=card('الروتيشنات',table(['الروتيشن','من','إلى','المنسق'],(s.rotations||[]).map(r=>[esc(r.name),dmy(r.start),dmy(r.end),coHtml(r.name)||'—'])));
     if(tab==='abs'){const all_=await all(db.collection('absences').where('sid','==',sid)),a=all_.filter(x=>x.date),mo={};all_.filter(x=>x.monthly).forEach(x=>mo[x.month]=x);
       const ms=monthsSoFar(s),sum=k=>ms.reduce((t,mm)=>t+(+mo[mm]?.[k]||0),0);
       m.innerHTML=card('الغياب الشهري',tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],[...ms.map(mm=>[mm,mo[mm]?mo[mm].am:'—',mo[mm]?mo[mm].duty:'—']),['<b>الإجمالي</b>','<b>'+sum('am')+'</b>','<b>'+sum('duty')+'</b>']]))
@@ -507,7 +524,7 @@ const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>activeOnly().filter(s=>s.end&&s.end<today());
 const noFp=s=>!String(s.fp||'').trim();   // student with no fingerprint number
 function home(){
-  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طالب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('🔒 تأمين كلمات السر',securePasswords)}${btn('تحميل كشف كلمات السر',exportPws)}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['طلبة بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طالب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}${btn('🔒 تأمين كلمات السر',securePasswords)}${btn('تحميل كشف كلمات السر',exportPws)}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['طلبة بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['الطلبة الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش طلبة لسه. دوس "＋ تسجيل طالب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
   homeExtra();
 }
@@ -1103,19 +1120,22 @@ const PAY_CSS=`#payrep{--a:#0b7285}
 #payrep .rt{display:inline-block;background:#e3f2f5;border-radius:8px;padding:2px 8px;font-weight:700}
 #payrep .wait{display:inline-block;background:#fef3c7;color:#92400e;border-radius:8px;padding:2px 8px}
 #payrep tr.tot td{font-weight:800;background:#e3f2f5}
+#payrep table{border:2px solid #222!important}
+#payrep th,#payrep td{border:1px solid #444!important}
+#payrep tr.nu td{border-top:3px solid #222!important}
 @media print{@page{size:A4 landscape;margin:10mm}
 body:has(#payrep)>*:not(#app),body:has(#payrep) header,body:has(#payrep) nav,body:has(#payrep) .noprint{display:none!important}
 body:has(#payrep){background:#fff!important;margin:0!important}
 body:has(#payrep) .wrap,body:has(#payrep) main,body:has(#payrep) .c{display:block!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important;max-width:none!important;width:100%!important}
 body:has(#payrep) .c>h2{display:none!important}
 #payrep,#payrep *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-#payrep .tw{overflow:visible!important}#payrep table{font-size:11px}#payrep tr{break-inside:avoid}#payrep thead{display:table-header-group}}`;
+#payrep .tw{overflow:visible!important;border:0!important}#payrep table{font-size:11px;border-collapse:collapse!important}#payrep tr{break-inside:avoid}#payrep thead{display:table-header-group}}`;
 function payData(kind,month,uni){
   const inUni=s=>!uni||s.uni===uni;
   const paid=S.filter(s=>inUni(s)&&s.pays?.[month]),not=unpaid(month).filter(inUni);
   const list=(kind==='paid'?paid:not).map(s=>({s,rot:monthRot(s,month),p:s.pays?.[month],
     wait:R.some(r=>r.sid===s.id&&Array.from({length:r.n||1},(_,i)=>addMonth(r.month,i)).includes(month))}))
-    .sort((a,b)=>a.rot.localeCompare(b.rot,'ar')||(a.s.name||'').localeCompare(b.s.name||'','ar'));
+    .sort((a,b)=>(a.s.uni||'').localeCompare(b.s.uni||'','ar')||a.rot.localeCompare(b.rot,'ar')||(a.s.name||'').localeCompare(b.s.name||'','ar'));
   const rots={};list.forEach(x=>rots[x.rot]=(rots[x.rot]||0)+1);
   const total=paid.reduce((a,s)=>a+(+s.pays[month].amount||0),0),all_=paid.length+not.length;
   return{kind,month,uni,list,rots,total,paid:paid.length,not:not.length,pct:all_?Math.round(paid.length/all_*100):0,
@@ -1125,22 +1145,22 @@ function payData(kind,month,uni){
 function payHtml(d){
   if(!document.getElementById('paycss')){const st=document.createElement('style');st.id='paycss';st.textContent=PAY_CSS;document.head.appendChild(st)}
   const paid=d.kind==='paid';
-  const head=['م','اسم الطالب','رقم البصمة','الجامعة','الروتيشن',...(paid?['رقم الوصل','تاريخ الوصل','المبلغ']:['الموبايل','ملاحظة'])];
+  const head=['م','اسم الطالب','رقم البصمة','الجامعة','الروتيشن',...(paid?['رقم الوصل','المبلغ']:['الموبايل','ملاحظة'])];
   const rows=d.list.map(({s,rot,p,wait},i)=>{
     const c=[i+1,esc(s.name),esc(s.fp||'—'),esc(s.uni||'—'),'<span class="rt">'+esc(rot)+'</span>',
-      ...(paid?[esc(p.receipt),dmy(p.date),money(p.amount)]:[esc(s.phone||'—'),wait?'<span class="wait">مستني التأكيد</span>':''])];
+      ...(paid?[esc(p.receipt),money(p.amount)]:[esc(s.phone||'—'),wait?'<span class="wait">مستني التأكيد</span>':''])];
     const wa=paid?'':'<td class="noprint">'+btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو التكرم بسداد إيصال شهر '+d.month+'. شكرًا.'),'_blank')})+'</td>';
-    return'<tr>'+c.map(x=>'<td>'+x+'</td>').join('')+wa+'</tr>'}).join('');
+    return'<tr'+(i&&(d.list[i-1].s.uni||'')!==(s.uni||'')?' class="nu"':'')+'>'+c.map(x=>'<td>'+x+'</td>').join('')+wa+'</tr>'}).join('');
   const kp=(v,l)=>'<div><b>'+v+'</b><span>'+l+'</span></div>';
   return`<div id="payrep" class="${paid?'':'un'}"><div class="hd"><h3>${d.title}</h3><div>برنامج أطباء الامتياز — المستشفيات الجامعية بالمنوفية</div><div>${esc(d.sub)}</div></div>
   <div class="kp">${kp(d.paid,'المسددين')}${kp(d.not,'غير المسددين')}${kp(d.pct+'%','نسبة السداد')}${kp(money(d.total),'إجمالي المحصل')}</div>
   ${d.list.length?`<div class="chips">${Object.entries(d.rots).map(([r,n])=>'<span>'+esc(r)+': <b>'+n+'</b></span>').join('')}</div>
-  <div class="tw"><table><thead><tr>${head.map(h=>'<th>'+h+'</th>').join('')}${paid?'':'<th class="noprint">تنبيه</th>'}</tr></thead><tbody>${rows}${paid?'<tr class="tot"><td colspan="7">الإجمالي</td><td>'+money(d.total)+'</td></tr>':''}</tbody></table></div>`:'<p>لا توجد بيانات.</p>'}</div>
+  <div class="tw"><table><thead><tr>${head.map(h=>'<th>'+h+'</th>').join('')}${paid?'':'<th class="noprint">تنبيه</th>'}</tr></thead><tbody>${rows}${paid?'<tr class="tot"><td colspan="6">الإجمالي</td><td>'+money(d.total)+'</td></tr>':''}</tbody></table></div>`:'<p>لا توجد بيانات.</p>'}</div>
   <div class="row noprint">${btn('طباعة',()=>print())}${btn('تصدير Excel',()=>payExcel(d))}</div>`;
 }
 async function buildPayBook(E,d){
   const paid=d.kind==='paid',wb=new E.Workbook(),main=paid?'FF0B7285':'FFA61E4D';
-  const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}}),line={style:'thin',color:{argb:'FFB8C4C8'}},bd={top:line,left:line,bottom:line,right:line};
+  const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}}),line={style:'thin',color:{argb:'FF444444'}},bd={top:line,left:line,bottom:line,right:line};
   const mid={horizontal:'center',vertical:'middle',wrapText:true};
   const sheet=(name,title,head,widths,rows,totalRow)=>{
     const ws=wb.addWorksheet(name,{views:[{rightToLeft:true,state:'frozen',ySplit:4}]}),n=head.length;
@@ -1156,10 +1176,10 @@ async function buildPayBook(E,d){
     ws.pageSetup={paperSize:9,orientation:n>3?'landscape':'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'4:4',margins:{left:.4,right:.4,top:.5,bottom:.5,header:.3,footer:.3}};
   };
   sheet(paid?'المسددين':'غير المسددين',d.title,
-    ['م','اسم الطالب','رقم البصمة','الجامعة','الروتيشن',...(paid?['رقم الوصل','تاريخ الوصل','المبلغ']:['الموبايل','ملاحظة'])],
-    [6,34,13,32,24,...(paid?[14,15,13]:[16,18])],
-    d.list.map(({s,rot,p,wait},i)=>[i+1,s.name||'',String(s.fp||''),s.uni||'',rot,...(paid?[String(p.receipt||''),dmy(p.date),+p.amount||0]:[String(s.phone||''),wait?'مستني التأكيد':''])]),
-    paid?['','الإجمالي','','','','','',d.total]:null);
+    ['م','اسم الطالب','رقم البصمة','الجامعة','الروتيشن',...(paid?['رقم الوصل','المبلغ']:['الموبايل','ملاحظة'])],
+    [6,34,13,32,24,...(paid?[16,14]:[16,18])],
+    d.list.map(({s,rot,p,wait},i)=>[i+1,s.name||'',String(s.fp||''),s.uni||'',rot,...(paid?[String(p.receipt||''),+p.amount||0]:[String(s.phone||''),wait?'مستني التأكيد':''])]),
+    paid?['','الإجمالي','','','','',d.total]:null);
   sheet('ملخص الروتيشنات','ملخص حسب الروتيشن',['م','الروتيشن','عدد الطلبة'],[8,44,18],Object.entries(d.rots).map(([r,n],i)=>[i+1,r,n]),['','الإجمالي',d.list.length]);
   return wb;
 }
