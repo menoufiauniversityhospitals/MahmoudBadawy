@@ -454,6 +454,7 @@ async function adminStart(){
   [S,R]=await Promise.all([all(db.collection('students')),all(db.collection('requests').where('status','==','pending'))]);
   if(ROLE==='admin')setTimeout(()=>autoMessages().catch(e=>console.error('auto',e)),4000);
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
+  UMAP=(await one('meta','unicats'))?.list||[];
   try{REGN=(await all(db.collection('registrations'))).length}catch(x){REGN=0}
   home();
   // live counters: new registrations / pending receipts show up on the home page without reopening it
@@ -553,7 +554,7 @@ function home(){
   track('home',home);
   page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طبيب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}${ROLE==='admin'?btn('🔒 تأمين كلمات السر',securePasswords)+btn('تحميل كشف كلمات السر',exportPws):''}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['أطباء الامتياز الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش أطباء لسه. دوس "＋ تسجيل طبيب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
-  $('m').insertAdjacentHTML('beforeend',card('أطباء الامتياز حسب نوع الجامعة (النشطين)','<div class="row">'+UCATS.map(([k,l])=>btn(l+': '+activeOnly().filter(x=>catOf(x.uni)===k).length,()=>students(undefined,{ct:k}))).join('')+'</div>'));
+  $('m').insertAdjacentHTML('beforeend',card('أطباء الامتياز حسب نوع الجامعة (النشطين)','<div class="row">'+UCATS.map(([k,l])=>btn(l+': '+activeOnly().filter(x=>catOf(x.uni)===k).length,()=>students(undefined,{ct:k}))).join('')+'</div>'+(ROLE==='admin'?'<div class="row noprint">'+btn('⚙️ تصنيف الجامعات',uniCatsPage,'p')+'</div>':'')));
   homeExtra();
 }
 function dutiesPage(){
@@ -563,7 +564,9 @@ function dutiesPage(){
 }
 // university category is worked out from the name, so no saved data changes
 const UCATS=[['menoufia','جامعة المنوفية'],['gov','جامعات حكومية'],['ahlia','جامعات أهلية'],['private','جامعات خاصة'],['out','خارج الجمهورية'],['other','غير مصنف']];
-const catOf=u=>{const t=String(u||'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي');
+let UMAP=[];   // the admin's own choices [{u,c}], they win over the automatic guess
+const catOf=u=>UMAP.find(x=>x.u===u)?.c||autoCat(u);
+const autoCat=u=>{const t=String(u||'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي');
   if(/اوكرانيا|روسيا|قيرغ|السودان|خارج/.test(t))return'out';
   if(/اهلي|الجلاله|الجلالة|العلمين/.test(t))return'ahlia';
   if(/منوفي/.test(t))return'menoufia';
@@ -1890,4 +1893,11 @@ async function fellowStaffStart(){
   NAV=[];STV=null;
   L=await one('meta','lists').catch(()=>null)||{unis:[...UNIS],rots:[...ROTS]};
   await fellowsPage();
+}
+
+async function uniCatsPage(){
+  track('unicats',uniCatsPage);
+  const U=[...new Set([...UNIS,...(L.unis||[]),...S.map(x=>x.uni)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
+  page('home',()=>card('تصنيف الجامعات','<p>اختار المجموعة لكل جامعة، وبعدين دوس حفظ.</p>'+table(['الجامعة','عدد الأطباء','المجموعة'],U.map((u,i)=>[esc(u),S.filter(x=>x.uni===u).length,`<select id="uc${i}">${opts(UCATS,catOf(u))}</select>`]))
+    +`<div class="row noprint">${btn('حفظ التصنيف',async()=>{const list=U.map((u,i)=>({u,c:$('uc'+i).value}));await db.collection('meta').doc('unicats').set({list});UMAP=list;DIRTY=false;alert('تم الحفظ ✓');home()},'p')}</div>`));
 }
