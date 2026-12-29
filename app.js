@@ -186,7 +186,7 @@ auth.onAuthStateChanged(async user=>{
     if(!l){await auth.signOut();return loginView('الحساب غير مفعل. كلم الأدمن.')}
     if(l.suspended){await auth.signOut();return loginView('الحساب موقوف. كلم الأدمن.')}
     if(l.must)return passwordView(user);
-    await studentStart(l.sid);
+    if(isFellow(l.sid))await fellowStart(l.sid);else await studentStart(l.sid);
   }catch(x){console.error(x);loginView('تعذر تحميل البيانات: '+(x.code||x.message))}
 });
 function passwordView(user){
@@ -458,7 +458,7 @@ async function adminStart(){
   if(synced)try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
-const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations]];
+const TABS=()=>[['home','الرئيسية',home],['st','الطلبة',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()]];
 const page=(tab,html)=>{CURTAB=tab;shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
@@ -503,7 +503,7 @@ async function auditView(){
 }
 /* ---------- full backup ---------- */
 async function backup(){
-  const names=['students','meta','notes','requests','registrations','duties','absences','messages','announcements','fpmap','logins','audit','swaps'],data={},failed=[];
+  const names=['students','meta','notes','requests','registrations','duties','absences','messages','announcements','fpmap','logins','audit','swaps','fellows','fellowDuties','fellowAbsences','fellowNotes'],data={},failed=[];
   for(const n of names)try{data[n]=await all(db.collection(n))}catch(e){failed.push(n)}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.download='backup-'+today()+'.json';
   document.body.appendChild(a);a.click();a.remove();
@@ -1463,7 +1463,7 @@ function topBar(){let b=document.getElementById('topbar');if(!b){b=document.crea
     if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];sid=cur=null;
     if(!user)return;
     isAdmin=isAdminUid(user.uid);let q=col();
-    if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended)return;sid=l.sid;q=q.where('sid','==',sid)}
+    if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended||isFellow(l.sid))return;sid=l.sid;q=q.where('sid','==',sid)}
     btnEl=el('button',B+'border-radius:24px;box-shadow:0 1px 4px #0003;order:1');
     btnEl.onclick=open_;label();topBar().appendChild(btnEl);
     off=q.onSnapshot(sn=>{
@@ -1519,7 +1519,7 @@ function topBar(){let b=document.getElementById('topbar');if(!b){b=document.crea
     if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];
     if(!user)return;
     isAdmin=isAdminUid(user.uid);key='annSeen_'+user.uid;
-    if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended)return}
+    if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended||isFellow(l.sid))return}
     btnEl=el('button',B+'border-radius:24px;box-shadow:0 1px 4px #0003;order:2');
     btnEl.onclick=open_;label();topBar().appendChild(btnEl);
     off=col().onSnapshot(sn=>{
@@ -1623,7 +1623,7 @@ auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});live
     if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];sid=null;
     if(!user)return;
     isAdmin=isAdminUid(user.uid);let q=col();
-    if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended)return;sid=l.sid;q=q.where('sid','==',sid)}
+    if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended||isFellow(l.sid))return;sid=l.sid;q=q.where('sid','==',sid)}
     btnEl=el('button',B+'border-radius:24px;order:4');btnEl.onclick=open_;label();topBar().appendChild(btnEl);
     off=q.onSnapshot(sn=>{list=sn.docs.map(d=>({id:d.id,...d.data({serverTimestamps:'estimate'})}));label();if(box)draw()},e=>console.error('swaps',e));
   });
@@ -1685,7 +1685,7 @@ function restoreBackup(){
       if(fp.trim()){const s=data.students.find(x=>digits(x.fp)===digits(fp));if(!s)throw new Error('البصمة دي مش في النسخة.');only=s.id}
       const revive=v=>Array.isArray(v)?v.map(revive):v&&typeof v==='object'?('seconds'in v&&'nanoseconds'in v?new firebase.firestore.Timestamp(v.seconds,v.nanoseconds):Object.fromEntries(Object.entries(v).map(([k,x])=>[k,revive(x)]))):v;
       const ops=[],count={},linked=new Set((await all(db.collection('logins'))).map(l=>l.sid));
-      for(const c of['students','notes','duties','absences','logins','fpmap','meta']){
+      for(const c of['students','notes','duties','absences','fellows','fellowDuties','fellowAbsences','fellowNotes','logins','fpmap','meta']){
         const have=new Set((await all(db.collection(c))).map(d=>d.id));
         for(const{id,...d}of data[c]||[]){
           if(have.has(id))continue;
@@ -1711,7 +1711,7 @@ function restoreBackup(){
         }
       }
       if(!ops.length&&!Object.keys(extra).length)return alert('مفيش حاجة محذوفة تسترجع.');
-      const AR={students:'طلاب',notes:'ملاحظات',duties:'نبطشيات',absences:'غياب',logins:'حسابات',fpmap:'يوزرات',meta:'إعدادات',requests:'طلبات إيصالات',registrations:'طلبات تسجيل',messages:'رسائل',announcements:'تعليمات',audit:'سجل التعديلات',swaps:'طلبات تبديل'};
+      const AR={students:'طلاب',notes:'ملاحظات',duties:'نبطشيات',absences:'غياب',logins:'حسابات',fpmap:'يوزرات',meta:'إعدادات',requests:'طلبات إيصالات',registrations:'طلبات تسجيل',messages:'رسائل',announcements:'تعليمات',audit:'سجل التعديلات',swaps:'طلبات تبديل',fellows:'متدربي الزمالة',fellowDuties:'جداول الزمالة',fellowAbsences:'غياب الزمالة',fellowNotes:'ملاحظات الزمالة'};
       if(!confirm('هيرجع:\n'+Object.entries(count).map(([c,n])=>AR[c]+': '+n).join('\n')+'\n\nأي حاجة مسحتها بعد تاريخ النسخة (غياب، نبطشية، رسالة، طلب) ممكن ترجع. تكمل؟'))return;
       for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(([r,d])=>b.set(r,d));await b.commit()}
       const failed=[];
@@ -1720,4 +1720,124 @@ function restoreBackup(){
     }catch(x){console.error(x);alert('الاسترجاع وقف: '+(x.code||x.message))}
   };
   inp.click();
+}
+
+/* ---------- Egyptian Fellowship: separate collections, intern data is never touched ---------- */
+// ids start with f_ ; the user name is z + fingerprint so it can never collide with an intern's
+const isFellow=sid=>String(sid||'').startsWith('f_');
+const FDT=[['day','يوم عمل'],['mid','ميد 1م–7م'],['overnight','مبيت 7م–8ص']];
+const fdName=t=>(FDT.find(x=>x[0]===t)||[,''])[1];
+const fEnd=(start,n)=>start&&n>0?endOf(start,n):'';
+const byDate=(a,b)=>a.date.localeCompare(b.date);
+const absTotals=a=>'<p><b>الإجمالي: صباحي '+a.filter(x=>x.kind!=='duty').length+' · نبطشيات '+a.filter(x=>x.kind==='duty').length+'</b></p>';
+
+async function fellowsPage(){
+  track('fel',fellowsPage);
+  const F=(await all(db.collection('fellows'))).sort((a,b)=>(a.dept||'').localeCompare(b.dept||'','ar')||(a.name||'').localeCompare(b.name||'','ar'));
+  const depts=[...new Set(F.map(f=>f.dept).filter(Boolean))];
+  page('fel',()=>card('متدربي الزمالة المصرية',`<div class="row noprint">${btn('＋ متدرب زمالة جديد',()=>fellowEdit(null),'p')}<input id="fq" placeholder="اسم أو بصمة أو موبايل"><select id="fdp">${opts([['','كل الأقسام'],...depts],'')}</select></div><div id="flst"></div>`));
+  const show=()=>{const q=digits($('fq').value),d=$('fdp').value;
+    const l=F.filter(f=>(!d||f.dept===d)&&(!q||(f.name+' '+f.fp+' '+f.phone).includes(q)));
+    $('flst').innerHTML='<p>العدد: '+l.length+'</p>'+table(['الاسم','البصمة','القسم','المدرب','البداية','النهاية',''],l.map(f=>[esc(f.name)+(f.suspended?' <span class="warn">(موقوف)</span>':''),esc(f.fp),esc(f.dept),esc(f.trainer),dmy(f.start),dmy(f.end),btn('فتح',()=>fellowEdit(f.id))]))};
+  $('fq').oninput=show;$('fdp').onchange=show;show();
+}
+
+async function makeFellowAccount(f){
+  const fp=String(f.fp||'').replace(/\//g,'');
+  if(!fp){alert('اكتب رقم البصمة واحفظ الأول.');return}
+  const email='f'+rand(14)+'@interns.app',pw=rand(8),user='z'+fp;
+  const cred=await auth2.createUserWithEmailAndPassword(email,pw);await auth2.signOut();
+  if(f.loginFp)await removeLogin(f);
+  f.loginFp=user;
+  const{id,...d}=f;
+  await Promise.all([db.collection('logins').doc(cred.user.uid).set({sid:id,must:true,suspended:!!f.suspended}),db.collection('fpmap').doc(user).set({email}),db.collection('fellows').doc(id).set(d)]);
+  return'اليوزر: '+user+'\nكلمة السر المؤقتة: '+pw;
+}
+
+async function fellowEdit(id){
+  const f=(id&&await one('fellows',id))||{id:'f_'+Date.now(),name:'',fp:'',phone:'',dept:'',trainer:'',start:'',months:12,end:'',suspended:false};
+  const isNew=!id,redo=()=>fellowEdit(f.id);
+  track('editf:'+f.id,isNew?()=>fellowEdit(null):redo);
+  let notes='',abs=[];
+  if(!isNew){notes=(await one('fellowNotes',f.id))?.text||'';abs=await all(db.collection('fellowAbsences').where('sid','==',f.id))}
+  const read=()=>{f.name=$('e_name').value.trim();f.fp=digits($('e_fp').value);f.phone=digits($('e_phone').value);f.dept=$('e_dept').value.trim();f.trainer=$('e_trainer').value.trim();f.start=$('e_start').value;f.months=+$('e_months').value||0;f.end=fEnd(f.start,f.months)};
+  const save=async()=>{
+    read();
+    if(!f.name)return alert('اكتب الاسم.');
+    if(!f.dept)return alert('اكتب القسم.');
+    if(!Number.isInteger(f.months)||f.months<1||f.months>60)return alert('المدة بالشهور من 1 إلى 60.');
+    if(f.fp){const dup=(await all(db.collection('fellows').where('fp','==',f.fp))).some(x=>x.id!==f.id);if(dup)return alert('رقم البصمة متكرر في الزمالة.')}
+    const{id:fid,...d}=f;
+    await db.collection('fellows').doc(fid).set(d);
+    audit(isNew?'إضافة متدرب زمالة':'تعديل متدرب زمالة',f,f.dept);
+    DIRTY=false;alert('تم الحفظ ✓');
+    if(isNew){NAV.pop();await fellowEdit(fid)}else await redo();
+  };
+  const remove=async()=>{
+    if(!confirm('حذف '+f.name+' من الزمالة نهائيًا؟'))return;
+    await removeLogin(f);
+    for(const c of['fellowDuties','fellowAbsences'])for(const x of await all(db.collection(c).where('sid','==',f.id)))await db.collection(c).doc(x.id).delete();
+    await db.collection('fellowNotes').doc(f.id).delete();
+    await db.collection('fellows').doc(f.id).delete();
+    audit('حذف متدرب زمالة',f,f.dept);NAV.pop();await fellowsPage();
+  };
+  const suspend=async()=>{
+    const v=!f.suspended;
+    for(const l of await all(db.collection('logins').where('sid','==',f.id)))await db.collection('logins').doc(l.id).update({suspended:v});
+    await db.collection('fellows').doc(f.id).update({suspended:v});
+    alert(v?'تم إيقاف الحساب ✓':'تم تشغيل الحساب ✓');await redo();
+  };
+  const account=async()=>{const r=await makeFellowAccount(f);if(r){alert('ابعت البيانات دي للمتدرب:\n'+r);await redo()}};
+  const inp=(k,l,v,x='')=>`<label>${l}<input id="e_${k}" value="${esc(v)}" ${x}></label>`;
+  page('fel',()=>card(esc(f.name||'متدرب زمالة جديد'),`<div class="row fgrid">${inp('name','الاسم',f.name)}${inp('fp','رقم البصمة',f.fp)}${inp('phone','الموبايل',f.phone,'type="tel"')}
+    ${inp('dept','القسم',f.dept,'list="depts"')}<datalist id="depts">${ROTS.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>${inp('trainer','المدرب',f.trainer)}
+    ${inp('start','بداية التدريب',f.start,'type="date"')}${inp('months','المدة (بالشهور)',f.months,'type="number" min="1" max="60"')}</div>
+    <p>نهاية التدريب: ${dmy(f.end)||'بتتحسب بعد الحفظ'}</p>
+    <div class="row">${btn('حفظ البيانات',save,'p')}${isNew?'':btn(f.loginFp?'إعادة ضبط كلمة السر':'عمل حساب للمتدرب',account)+(f.loginFp?btn(f.suspended?'تشغيل الحساب':'إيقاف الحساب',suspend,f.suspended?'p':'d'):'')+btn('حذف المتدرب',remove,'d')}</div>
+    ${f.loginFp?'<p>اليوزر: <b dir="ltr">'+esc(f.loginFp)+'</b></p>':''}`)
+    +(isNew?'<p>احفظ البيانات الأول، وبعدها يظهر الجدول والغياب والملاحظات.</p>':
+    card('جدول التشغيل',`<label>الشهر<input type="month" id="fm" value="${thisMonth()}"></label><div id="fdbox"></div>`)
+    +card('الغياب',`<div class="row noprint"><label>التاريخ<input type="date" id="fad" value="${today()}"></label><select id="fak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select>${btn('تسجيل غياب',async()=>{const date=$('fad').value,kind=$('fak').value;if(!date)return;await db.collection('fellowAbsences').doc(f.id+'_'+date+'_'+kind).set({sid:f.id,date,kind});await redo()},'p')}</div>`
+      +absTotals(abs)+table(['التاريخ','النوع',''],abs.sort(byDate).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('fellowAbsences').doc(x.id).delete();await redo()},'d')])))
+    +card('ملاحظات (للأدمن بس)',`<textarea id="fn" rows="4" style="width:100%">${esc(notes)}</textarea>${btn('حفظ الملاحظات',async()=>{await db.collection('fellowNotes').doc(f.id).set({text:$('fn').value});DIRTY=false;alert('تم الحفظ ✓')},'p')}`)));
+  $('m').classList.add('stp');
+  if(!isNew){$('fm').onchange=()=>{if($('fm').value)fellowSchedule(f.id,$('fm').value)};await fellowSchedule(f.id,thisMonth())}
+}
+
+// monthly schedule of one trainee: any number of rows (date + type)
+async function fellowSchedule(sid,month){
+  const doc=await one('fellowDuties',sid+'_'+month),box=$('fdbox');
+  if(!box||$('fm').value!==month)return;
+  let rows=(doc?.duties||[]).map(x=>({...x}));
+  const read=()=>{rows=rows.map((r,i)=>({date:$('fd'+i).value,type:$('ft'+i).value}))};
+  const draw=()=>{
+    box.innerHTML=rows.map((r,i)=>`<div class="row"><input type="date" id="fd${i}" value="${esc(r.date)}" min="${month}-01" max="${month}-31"><select id="ft${i}">${opts(FDT,r.type)}</select>${btn('✕',()=>{read();rows.splice(i,1);draw()},'d')}</div>`).join('')
+      +`<div class="row">${btn('＋ إضافة يوم',()=>{read();rows.push({date:'',type:'day'});draw()})}${btn('حفظ الجدول',async()=>{
+        read();
+        if(rows.some(x=>!x.date||x.date.slice(0,7)!==month))return alert('كل التواريخ لازم تكون داخل شهر '+month+'.');
+        if(new Set(rows.map(x=>x.date+x.type)).size!==rows.length)return alert('فيه يوم متكرر بنفس النوع.');
+        rows.sort(byDate);const ref=db.collection('fellowDuties').doc(sid+'_'+month);
+        if(rows.length)await ref.set({sid,month,duties:rows});else await ref.delete();
+        DIRTY=false;alert('تم الحفظ ✓');draw()},'p')}</div>`};
+  draw();
+}
+
+/* ---------- fellow's own view (read only) ---------- */
+async function fellowStart(sid){
+  const f=await one('fellows',sid);
+  if(!f)return loginView('لا توجد بيانات لهذا الحساب.');
+  const go=async tab=>{
+    track('tab:'+tab,()=>go(tab));
+    shell(f.name,[['home','بياناتي'],['duty','الجدول'],['abs','الغياب']].map(([k,l])=>[k,l,()=>go(k)]),tab);
+    const m=$('m');
+    if(tab==='home')m.innerHTML=card('الزمالة المصرية',tableNS(['البيان','التفاصيل'],[['الاسم',f.name],['رقم البصمة',f.fp],['القسم',f.dept],['المدرب',f.trainer],['المدة',f.months+' شهر'],['بداية التدريب',dmy(f.start)],['نهاية التدريب',dmy(f.end)]].map(([a,b])=>[a,esc(b)])));
+    if(tab==='duty'){
+      m.innerHTML=card('جدول التشغيل',`<label>الشهر<input type="month" id="vm" value="${thisMonth()}"></label><div id="vbox"></div>`);
+      const load=async()=>{const mo=$('vm').value;if(!mo)return;const d=await one('fellowDuties',sid+'_'+mo);if($('vbox'))$('vbox').innerHTML=table(['التاريخ','النوع'],(d?.duties||[]).map(x=>[dmy(x.date),fdName(x.type)]))};
+      $('vm').onchange=load;await load();
+    }
+    if(tab==='abs'){const a=(await all(db.collection('fellowAbsences').where('sid','==',sid))).sort(byDate);
+      m.innerHTML=card('الغياب',absTotals(a)+table(['التاريخ','النوع'],a.map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي'])))}
+  };
+  NAV=[];await go('home');
 }
