@@ -193,7 +193,7 @@ auth.onAuthStateChanged(async user=>{
     await ensureAdmin(user.uid);
     if(isAdminUid(user.uid))return await adminStart();
     const st=await one('staff',user.uid).catch(()=>null);
-    if(st){ROLE='staff';PERMS=st.perms||{};return await(internStaff()?adminStart():PERMS.fel?fellowStaffStart():loginView('الحساب ملوش أي صلاحية. كلم الأدمن.'))}
+    if(st){if(st.rots){ROLE='coord';return await coordStart(st)}ROLE='staff';PERMS=st.perms||{};return await(internStaff()?adminStart():PERMS.fel?fellowStaffStart():loginView('الحساب ملوش أي صلاحية. كلم الأدمن.'))}
     const l=await one('logins',user.uid);
     if(!l){await auth.signOut();return loginView('الحساب غير مفعل. كلم الأدمن.')}
     if(l.suspended){await auth.signOut();return loginView('الحساب موقوف. كلم الأدمن.')}
@@ -473,7 +473,7 @@ async function adminStart(){
 }
 const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
 const TABS=()=>ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'?PERMS.st:PERMS[k]));
-const page=(tab,html)=>{CURTAB=tab;shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=(canEdit(tab==='home'?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
+const page=(tab,html)=>{CURTAB=tab;queueRoster();shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=(canEdit(tab==='home'?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
 // pending self-registrations: "تسجيل الطبيب" opens the student form pre-filled (you add fingerprint, system and dates); saving it removes the request
@@ -1265,7 +1265,11 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     rows=endingSoon().filter(inUni).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),dmy(s.end),missingMonths(s).join('، ')||'✔ مسدد',btn('فتح',()=>edit(s))])}
   if(kind==='uni'){head=['الجامعة','العدد'];const al=activeOnly().filter(inUni),c={};al.forEach(s=>c[s.uni||'—']=(c[s.uni||'—']||0)+1);rows=Object.entries(c).map(([u,n])=>[esc(u),n]);foot=`<b>الإجمالي (النشطين فقط): ${al.length}</b>`}
   if(kind==='all'){head=['الاسم','الجامعة','البداية','النهاية'];rows=list.map(s=>[esc(s.name),esc(s.uni),dmy(s.start),dmy(s.end)])}
-  if(kind==='rot'){head=['الروتيشن','الاسم','الجامعة','من','إلى'];rows=list.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.start.slice(0,7)<=month&&r.end.slice(0,7)>=month).map(r=>[esc(r.name),esc(s.name),esc(s.uni),dmy(r.start),dmy(r.end)])).sort((a,b)=>a[0].localeCompare(b[0],'ar'))}
+  let rotNames=[],rotSel='';
+  if(kind==='rot'){head=['الروتيشن','الاسم','رقم البصمة','الموبايل','الجامعة','بداية الروتيشن','نهاية الروتيشن'];
+    const all_=list.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start.slice(0,7)<=month&&r.end.slice(0,7)>=month).map(r=>({s,r})));
+    rotNames=[...new Set([...ROTS,...all_.map(x=>x.r.name)])];rotSel=rotNames.includes(exc)?exc:'';
+    rows=all_.filter(x=>!rotSel||x.r.name===rotSel).sort((a,b)=>a.r.name.localeCompare(b.r.name,'ar')||a.s.name.localeCompare(b.s.name,'ar')).map(({s,r})=>[esc(r.name),esc(s.name),esc(s.fp),esc(s.phone),esc(s.uni),dmy(r.start),dmy(r.end)])}
   if(kind==='status'){head=['الاسم','الجامعة','الموبايل','الحالة'];const base=S.filter(inUni);rows=base.filter(s=>!status||stOf(s)===status).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),stName(s)]);foot='<b>'+STATUS.map(([k,l])=>l+': '+base.filter(s=>stOf(s)===k).length).join(' · ')+'</b>'}
   if(kind==='dups'){head=['رقم الوصل','الطبيب','الجامعة','الشهر','التاريخ','المبلغ',''];const g=dupList().map(a=>a.filter(x=>inUni(x.s))).filter(a=>a.length);
     rows=g.flatMap(a=>a.map(x=>[esc(x.p.receipt),esc(x.s.name),esc(x.s.uni),x.mo,dmy(x.p.date),money(x.p.amount),btn('فتح',()=>edit(x.s))]));foot='<b>عدد الأرقام المكررة: '+g.length+'</b>'}
@@ -1298,7 +1302,7 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);if(await notify(part,'تذكير من الإدارة',text)==='fail')failed+=part.length}
     alert(failed?'متبعتش لـ '+failed+' طبيب.':'اتبعت ✓\nبيوصل بس للي مفعلين الإشعارات.')},'p')+'</div>'}
   const pay=kind==='paid'||kind==='unpaid';
-  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],['rot','حسب الروتيشن'],['status','حسب حالة الطبيب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
+  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],['rot','حسب الروتيشن'],['status','حسب حالة الطبيب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 /* ---------- accounts and import ---------- */
@@ -1893,7 +1897,14 @@ async function usersPage(){
   const readPerms=pre=>Object.fromEntries(SECTIONS.map(([k])=>[k,$(pre+'_'+k).value]).filter(x=>x[1]));
   const fill=p=>SECTIONS.forEach(([k])=>$('new_'+k).value=p[k]||'');
   const editPerms=u=>{$('pedit').innerHTML=card('صلاحيات '+esc(u.name),selects('old',u.perms||{})+btn('حفظ الصلاحيات',async()=>{const perms=readPerms('old');await db.collection('staff').doc(u.id).set({name:u.name,perms});DIRTY=false;alert('تم الحفظ ✓\nبتشتغل لما يعمل تحديث للصفحة.');await usersPage()},'p'));$('pedit').scrollIntoView?.()};
-  page('users',()=>card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
+  const RN=[...new Set([...ROTS,...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))].filter(n=>n&&!n.includes('/')))];
+  page('users',()=>card('منسق روتيشن جديد',`<p>المنسق يشوف أسماء أطباء روتيشنه وموبايلاتهم وبداية ونهاية الروتيشن بس.</p><div class="row"><label>اسم المستخدم<input id="cn"></label><label>كلمة السر<input id="cp"></label></div><div class="row">${RN.map((n,i)=>`<label><input type="checkbox" id="cr${i}"> ${esc(n)}</label>`).join('')}</div>${btn('إضافة المنسق',async()=>{
+      const name=digits($('cn').value),pw=$('cp').value,rots=RN.filter((n,i)=>$('cr'+i).checked);
+      if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
+      if(badPw(pw))return;
+      if(!rots.length)return alert('اختار روتيشن واحد على الأقل.');
+      if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
+      await newStaffLogin(name,{rots},pw);await syncRoster();alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
       const name=digits($('un').value),pw=$('up').value,perms=readPerms('new'),full=$('ufull').checked;
       if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
       if(badPw(pw))return;
@@ -1901,9 +1912,9 @@ async function usersPage(){
       if(!full&&!Object.keys(perms).length)return alert('اختار صلاحية لقسم واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
       await newStaffLogin(name,full?{full:true}:{perms},pw);alert('اتعمل المستخدم ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)
-    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':permsText(u.perms),(u.full?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
+    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.rots?'منسق: '+esc(u.rots.join('، ')):permsText(u.perms),(u.full||u.rots?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
         const pw=prompt('كلمة السر الجديدة لـ '+u.name+':');if(pw===null||badPw(pw))return;
-        await newStaffLogin(u.name,u.full?{full:true}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
+        await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
       +btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')])))+'<div id="pedit"></div>');
 }
 async function fellowStaffStart(){
@@ -1917,4 +1928,27 @@ async function uniCatsPage(){
   const U=[...new Set([...UNIS,...(L.unis||[]),...S.map(x=>x.uni)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
   page('home',()=>card('تصنيف الجامعات','<p>اختار المجموعة لكل جامعة، وبعدين دوس حفظ.</p>'+table(['الجامعة','عدد الأطباء','المجموعة'],U.map((u,i)=>[esc(u),S.filter(x=>x.uni===u).length,`<select id="uc${i}">${opts(UCATS,catOf(u))}</select>`]))
     +`<div class="row noprint">${btn('حفظ التصنيف',async()=>{const list=U.map((u,i)=>({u,c:$('uc'+i).value}));await db.collection('meta').doc('unicats').set({list});UMAP=list;DIRTY=false;alert('تم الحفظ ✓');home()},'p')}</div>`));
+}
+
+/* ---------- rotation coordinators: they read only a small list per rotation (name, mobile, dates), never the students data ---------- */
+let RCACHE=null,RTIMER=0;
+const rosterRows=()=>{const out={};for(const n of[...ROTS,...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))])if(n&&!n.includes('/'))out[n]=[];
+  for(const x of activeOnly())for(const r of x.rotations||[])if(out[r.name]&&r.start&&r.end)out[r.name].push({name:x.name||'',phone:x.phone||'',start:r.start,end:r.end});
+  for(const l of Object.values(out))l.sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.start.localeCompare(b.start));return out};
+const rowsKey=l=>JSON.stringify(l.map(x=>[x.name,x.phone,x.start,x.end]));
+async function syncRoster(){
+  if(!canEdit('st')||!S.length)return;
+  if(!RCACHE)RCACHE=Object.fromEntries((await all(db.collection('roster'))).map(d=>[d.id,rowsKey(d.list||[])]));
+  for(const[n,list] of Object.entries(rosterRows())){const k=rowsKey(list);if(RCACHE[n]===k)continue;await db.collection('roster').doc(n).set({list});RCACHE[n]=k}
+}
+function queueRoster(){clearTimeout(RTIMER);RTIMER=setTimeout(()=>syncRoster().catch(e=>console.error('roster',e)),3000)}
+async function coordStart(st){
+  NAV=[];
+  shell('منسق الروتيشن',[],'');
+  $('m').innerHTML=card('أطباء الروتيشن',`<div class="row noprint"><label>الروتيشن<select id="co_r">${opts(st.rots,st.rots[0])}</select></label><label>الشهر<input type="month" id="co_m" value="${thisMonth()}"></label></div><div id="co_l"></div>`)+exportBar();
+  const load=async()=>{const r=$('co_r').value,m=$('co_m').value;if(!m)return;
+    const d=await one('roster',r);if(!$('co_l')||$('co_r').value!==r||$('co_m').value!==m)return;
+    const l=(d?.list||[]).filter(x=>x.start.slice(0,7)<=m&&x.end.slice(0,7)>=m);
+    $('co_l').innerHTML='<p>'+esc(r)+' · '+m+' · العدد: '+l.length+'</p>'+table(['الاسم','الموبايل','بداية الروتيشن','نهاية الروتيشن'],l.map(x=>[esc(x.name),esc(x.phone),dmy(x.start),dmy(x.end)]))};
+  $('co_r').onchange=$('co_m').onchange=load;await load();
 }
