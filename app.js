@@ -1904,7 +1904,7 @@ async function usersPage(){
       if(badPw(pw))return;
       if(!rots.length)return alert('اختار روتيشن واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
-      await newStaffLogin(name,{rots},pw);await syncRoster();alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
+      await newStaffLogin(name,{rots},pw);await syncRoster(true);alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
       const name=digits($('un').value),pw=$('up').value,perms=readPerms('new'),full=$('ufull').checked;
       if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
       if(badPw(pw))return;
@@ -1931,24 +1931,47 @@ async function uniCatsPage(){
 }
 
 /* ---------- rotation coordinators: they read only a small list per rotation (name, mobile, dates), never the students data ---------- */
-let RCACHE=null,RTIMER=0;
-const rosterRows=()=>{const out={};for(const n of[...ROTS,...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))])if(n&&!n.includes('/'))out[n]=[];
-  for(const x of activeOnly())for(const r of x.rotations||[])if(out[r.name]&&r.start&&r.end)out[r.name].push({name:x.name||'',phone:x.phone||'',start:r.start,end:r.end});
+let RCACHE=null,RTIMER=0,RLAST=0;
+// duty months copied into the roster: previous, current and next
+const rosterMonths=()=>{const[y,m]=thisMonth().split('-').map(Number);return[-1,0,1].map(d=>{const t=new Date(Date.UTC(y,m-1+d,1));return t.toISOString().slice(0,7)})};
+const dutyInfo=docs=>{const o={g:{},mid:[],ov:[]};for(const d of docs){o.g[d.month]=d.group||'';for(const x of d.duties||[])(x.type==='mid'?o.mid:o.ov).push(x.date)}o.mid.sort();o.ov.sort();return o};
+const rosterRows=(duty={})=>{const out={};for(const n of[...ROTS,...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))])if(n&&!n.includes('/'))out[n]=[];
+  for(const x of activeOnly())for(const r of x.rotations||[])if(out[r.name]&&r.start&&r.end)out[r.name].push({name:x.name||'',phone:x.phone||'',uni:x.uni||'',start:r.start,end:r.end,...dutyInfo(duty[x.id]||[])});
   for(const l of Object.values(out))l.sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.start.localeCompare(b.start));return out};
-const rowsKey=l=>JSON.stringify(l.map(x=>[x.name,x.phone,x.start,x.end]));
-async function syncRoster(){
-  if(!canEdit('st')||!S.length)return;
+const rowsKey=l=>JSON.stringify(l.map(x=>[x.name,x.phone,x.uni||'',x.start,x.end,Object.entries(x.g||{}).sort(),x.mid||[],x.ov||[]]));
+async function syncRoster(force){
+  if(!canEdit('st')||!S.length||(!force&&Date.now()-RLAST<120000))return;
+  RLAST=Date.now();
+  const duty={};
+  for(const mo of rosterMonths())for(const d of await all(db.collection('duties').where('month','==',mo)))(duty[d.sid]=duty[d.sid]||[]).push(d);
   if(!RCACHE)RCACHE=Object.fromEntries((await all(db.collection('roster'))).map(d=>[d.id,rowsKey(d.list||[])]));
-  for(const[n,list] of Object.entries(rosterRows())){const k=rowsKey(list);if(RCACHE[n]===k)continue;await db.collection('roster').doc(n).set({list});RCACHE[n]=k}
+  for(const[n,list] of Object.entries(rosterRows(duty))){const k=rowsKey(list);if(RCACHE[n]===k)continue;await db.collection('roster').doc(n).set({list});RCACHE[n]=k}
 }
 function queueRoster(){clearTimeout(RTIMER);RTIMER=setTimeout(()=>syncRoster().catch(e=>console.error('roster',e)),3000)}
 async function coordStart(st){
   NAV=[];
   shell('منسق الروتيشن',[],'');
-  $('m').innerHTML=card('أطباء الروتيشن',`<div class="row noprint"><label>الروتيشن<select id="co_r">${opts(st.rots,st.rots[0])}</select></label><label>الشهر<input type="month" id="co_m" value="${thisMonth()}"></label></div><div id="co_l"></div>`)+exportBar();
-  const load=async()=>{const r=$('co_r').value,m=$('co_m').value;if(!m)return;
-    const d=await one('roster',r);if(!$('co_l')||$('co_r').value!==r||$('co_m').value!==m)return;
-    const l=(d?.list||[]).filter(x=>x.start.slice(0,7)<=m&&x.end.slice(0,7)>=m);
-    $('co_l').innerHTML='<p>'+esc(r)+' · '+m+' · العدد: '+l.length+'</p>'+table(['الاسم','الموبايل','بداية الروتيشن','نهاية الروتيشن'],l.map(x=>[esc(x.name),esc(x.phone),dmy(x.start),dmy(x.end)]))};
-  $('co_r').onchange=$('co_m').onchange=load;await load();
+  $('m').innerHTML=card('أطباء الروتيشن',`<div class="row noprint"><label>الروتيشن<select id="co_r">${opts(st.rots,st.rots[0])}</select></label><label>التقرير عن<select id="co_k">${opts([['month','شهر'],['day','يوم معين'],['range','فترة معينة']],'month')}</select></label>
+    <label id="co_wm">الشهر<input type="month" id="co_m" value="${thisMonth()}"></label><label id="co_wa">من يوم<input type="date" id="co_a" value="${today()}"></label><label id="co_wb">إلى يوم<input type="date" id="co_b" value="${today()}"></label><label id="co_ws">النوبة<select id="co_s">${opts([['','كل اللي في الروتيشن'],['am','صباحي'],['mid','ميد 1م–7م'],['ov','مبيت 7م–8ص']],'')}</select></label></div><div id="co_l"></div>`)+exportBar();
+  let seq=0;
+  const load=async()=>{const r=$('co_r').value,k=$('co_k').value,my=++seq;
+    $('co_wm').style.display=k==='month'?'':'none';$('co_wa').style.display=k==='month'?'none':'';$('co_wb').style.display=k==='range'?'':'none';
+    $('co_ws').style.display=k==='day'?'':'none';
+    $('co_wa').firstChild.textContent=k==='day'?'اليوم':'من يوم';
+    const m=$('co_m').value,a=k==='month'?m&&m+'-01':$('co_a').value,b=k==='month'?m&&m+'-31':k==='day'?a:$('co_b').value;
+    if(!a||!b||a>b){$('co_l').innerHTML='<p class="warn">اختار تاريخ صحيح.</p>';return}
+    const d=await one('roster',r);if(my!==seq||!$('co_l'))return;
+    let l=(d?.list||[]).filter(x=>x.start<=b&&x.end>=a),when=k==='month'?'شهر '+m:k==='day'?'يوم '+dmy(a):'من '+dmy(a)+' إلى '+dmy(b),note='';
+    const sh=k==='day'?$('co_s').value:'';
+    // morning groups: sat = Saturday, Sunday, Monday; tue = Tuesday, Wednesday, Thursday
+    const wd=new Date(a+'T12:00:00').getDay(),grp=[6,0,1].includes(wd)?'sat':[2,3,4].includes(wd)?'tue':'';
+    const isOn={am:x=>grp&&x.g?.[a.slice(0,7)]===grp,mid:x=>(x.mid||[]).includes(a),ov:x=>(x.ov||[]).includes(a)};
+    const shifts=x=>[['am','صباحي'],['mid','ميد'],['ov','مبيت']].filter(([t])=>isOn[t](x)).map(t=>t[1]).join(' + ')||(x.g?.[a.slice(0,7)]?'—':'مفيش جدول');
+    if(sh){
+      const none=l.filter(x=>!x.g?.[a.slice(0,7)]);l=l.filter(isOn[sh]);when+=' · '+{am:'صباحي',mid:'ميد',ov:'مبيت'}[sh];
+      if(none.length)note='<p class="warn">فيه '+none.length+' ملهمش جدول مسجل للشهر ده، ومش داخلين في التقرير: '+none.map(x=>esc(x.name)).join('، ')+'</p>';
+    }
+    const day=k==='day';
+    $('co_l').innerHTML='<p><b>'+esc(r)+' · '+when+' · العدد: '+l.length+'</b></p>'+note+table(['الاسم','الموبايل','الجامعة',...(day?['النوبة']:[]),'بداية الروتيشن','نهاية الروتيشن'],l.map(x=>[esc(x.name),esc(x.phone),esc(x.uni||''),...(day?[shifts(x)]:[]),dmy(x.start),dmy(x.end)]))};
+  ['co_r','co_k','co_m','co_a','co_b','co_s'].forEach(x=>$(x).onchange=load);await load();
 }
