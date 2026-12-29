@@ -561,7 +561,7 @@ function home(){
   track('home',home);
   page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طبيب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}${ROLE==='admin'?btn('🔒 تأمين كلمات السر',securePasswords)+btn('تحميل كشف كلمات السر',exportPws):''}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['أطباء الامتياز الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش أطباء لسه. دوس "＋ تسجيل طبيب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
-  $('m').insertAdjacentHTML('beforeend',card('أطباء الامتياز حسب نوع الجامعة (النشطين)','<div class="row">'+UCATS.map(([k,l])=>btn(l+': '+activeOnly().filter(x=>catOf(x.uni)===k).length,()=>students(undefined,{ct:k}))).join('')+'</div>'+(ROLE==='admin'?'<div class="row noprint">'+btn('⚙️ تصنيف الجامعات',uniCatsPage,'p')+'</div>':'')));
+  $('m').insertAdjacentHTML('beforeend',card('أطباء الامتياز حسب نوع الجامعة (النشطين)','<div class="row">'+UCATS.map(([k,l])=>btn(l+': '+activeOnly().filter(x=>catOf(x.uni)===k).length,()=>students(undefined,{ct:k}))).join('')+'</div>'+(ROLE==='admin'?'<div class="row noprint">'+btn('⚙️ تصنيف الجامعات',uniCatsPage,'p')+btn('🔄 تحديث قوايم المنسقين',refreshRoster,'p')+'</div>':'')));
   homeExtra();
 }
 function dutiesPage(){
@@ -1946,6 +1946,14 @@ async function syncRoster(force){
   for(const mo of rosterMonths())for(const d of await all(db.collection('duties').where('month','==',mo)))(duty[d.sid]=duty[d.sid]||[]).push(d);
   if(!RCACHE)RCACHE=Object.fromEntries((await all(db.collection('roster'))).map(d=>[d.id,rowsKey(d.list||[])]));
   for(const[n,list] of Object.entries(rosterRows(duty))){const k=rowsKey(list);if(RCACHE[n]===k)continue;await db.collection('roster').doc(n).set({list});RCACHE[n]=k}
+}
+// manual rebuild: rewrites every list and says what is in them (errors reach the screen)
+async function refreshRoster(){
+  if(!S.length)return alert('مفيش أطباء محملين.');
+  RCACHE={};await syncRoster(true);
+  const act=activeOnly(),lines=['اتحدثت قوايم المنسقين ✓','الأطباء النشطين: '+act.length,'من غير اسم جامعة: '+act.filter(x=>!x.uni).length];
+  for(const mo of rosterMonths()){const have=new Set((await all(db.collection('duties').where('month','==',mo))).map(d=>d.sid));lines.push('ليهم جدول شهر '+mo+': '+act.filter(x=>have.has(x.id)).length)}
+  alert(lines.join('\n'));
 }
 function queueRoster(){clearTimeout(RTIMER);RTIMER=setTimeout(()=>syncRoster().catch(e=>console.error('roster',e)),3000)}
 async function coordStart(st){
