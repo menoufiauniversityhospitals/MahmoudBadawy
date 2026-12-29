@@ -1,5 +1,5 @@
 const CFG={apiKey:"AIzaSyCEua64JroOpW_1zgdTte8HA_aYPRRtk9w",authDomain:"interns-program.firebaseapp.com",projectId:"interns-program",storageBucket:"interns-program.firebasestorage.app",messagingSenderId:"751304195248",appId:"1:751304195248:web:f89729f91dbfc3df688f75"};
-const ADMINS=['mD6luyDxEaSn6baoBYNdHqa6gB12','Z5co1QTBOXQufTmJtUIIaZRUyuR2'];
+const ADMINS=['mD6luyDxEaSn6baoBYNdHqa6gB12'];
 const ADMIN=ADMINS[0];   // main admin (kept for old references)
 const isAdminUid=u=>ADMINS.includes(u);
 firebase.initializeApp(CFG);
@@ -99,13 +99,18 @@ const opts=(list,sel)=>list.map(x=>{const[v,l]=Array.isArray(x)?x:[x,x];return`<
 const table=(head,rows,o)=>{const sn=!(o&&o.noSerial);return rows.length?`<div class="tw"><table><thead><tr>${sn?'<th>م</th>':''}${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr>${sn?`<td class="sn" style="width:1%;white-space:nowrap;text-align:center">${i+1}</td>`:''}${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<p>لا توجد بيانات.</p>'};
 const tableNS=(h,r)=>table(h,r,{noSerial:true});
 // buttons are wired by name so no user data ever goes into an onclick string
-let ROLE='admin';   // admin | viewer | fellow
+let ROLE='admin',PERMS={};   // admin | staff; PERMS[section] = 'v' view | 'e' edit
+// extra full admins are created from the users screen (staff doc with full:true)
+const ensureAdmin=async uid=>{if(!ADMINS.includes(uid)){const st=await one('staff',uid).catch(()=>null);if(st?.full)ADMINS.push(uid)}};
+const SECTIONS=[['st','أطباء الامتياز'],['req','الإيصالات'],['abs','الغياب'],['rep','التقارير'],['reg','التسجيل'],['fel','الزمالة']];
+const canEdit=k=>ROLE==='admin'||PERMS[k]==='e';
+const internStaff=()=>['st','req','abs','rep','reg'].some(k=>PERMS[k]);
 const DENIED='حسابك للمشاهدة فقط، مش مسموح بالتعديل.';
-window.addEventListener('unhandledrejection',e=>{if(ROLE==='viewer'&&e.reason?.code==='permission-denied')alert(DENIED)});
+window.addEventListener('unhandledrejection',e=>{if(ROLE!=='admin'&&e.reason?.code==='permission-denied')alert(DENIED)});
 let CURTAB='',liveOff=[],acts={},REGN=0,RG={key:'',pick:[],first:''};   // REGN = pending self-registrations (shown on the admin tab)
 let ACTN=0;   // keys are never reused, so buttons built before the page is drawn stay wired
 const btn=(label,fn,cls='')=>{const k='a'+(++ACTN);acts[k]=fn;return`<button class="${cls}" data-a="${k}">${label}</button>`};
-document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;const label=b.textContent;b.textContent='جاري التنفيذ…';try{await acts[b.dataset.a]()}catch(x){console.error(x);alert(ROLE==='viewer'&&x.code==='permission-denied'?DENIED:'حصل خطأ: '+(x.code||x.message))}b.disabled=false;b.textContent=label});
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;b.disabled=true;const label=b.textContent;b.textContent='جاري التنفيذ…';try{await acts[b.dataset.a]()}catch(x){console.error(x);alert(ROLE!=='admin'&&x.code==='permission-denied'?DENIED:'حصل خطأ: '+(x.code||x.message))}b.disabled=false;b.textContent=label});
 
 /* ---------- login ---------- */
 function loginView(msg=''){
@@ -181,13 +186,14 @@ async function login(){
   }catch(x){loginView('البيانات غير صحيحة أو مفيش اتصال.')}
 }
 auth.onAuthStateChanged(async user=>{
-  ROLE='admin';
+  ROLE='admin';PERMS={};
   if(!user)return loginView();
   try{
     await syncTime(user.uid);
+    await ensureAdmin(user.uid);
     if(isAdminUid(user.uid))return await adminStart();
     const st=await one('staff',user.uid).catch(()=>null);
-    if(st){ROLE=st.role==='fellow'?'fellow':'viewer';return await(ROLE==='fellow'?fellowStaffStart():adminStart())}
+    if(st){ROLE='staff';PERMS=st.perms||{};return await(internStaff()?adminStart():PERMS.fel?fellowStaffStart():loginView('الحساب ملوش أي صلاحية. كلم الأدمن.'))}
     const l=await one('logins',user.uid);
     if(!l){await auth.signOut();return loginView('الحساب غير مفعل. كلم الأدمن.')}
     if(l.suspended){await auth.signOut();return loginView('الحساب موقوف. كلم الأدمن.')}
@@ -456,7 +462,7 @@ async function adminStart(){
   L=await one('meta','lists')||{unis:[...UNIS],rots:[...ROTS]};
   UMAP=(await one('meta','unicats'))?.list||[];
   try{REGN=(await all(db.collection('registrations'))).length}catch(x){REGN=0}
-  home();
+  if(ROLE==='admin'||PERMS.st)home();else await TABS()[0][2]();
   // live counters: new registrations / pending receipts show up on the home page without reopening it
   liveOff.forEach(f=>{try{f()}catch(x){}});liveOff=[];
   liveOff.push(db.collection('registrations').onSnapshot(sn=>{if(sn.size===REGN)return;REGN=sn.size;if(curKey()==='home')home()},e=>console.error('live reg',e)));
@@ -465,8 +471,9 @@ async function adminStart(){
   if(synced&&ROLE==='admin')try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(ROLE==='admin'&&dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
-const TABS=()=>ROLE==='fellow'?[['fel','الزمالة',()=>fellowsPage()]]:[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],...(ROLE==='admin'?[['users','المستخدمين',()=>usersPage()]]:[])];
-const page=(tab,html)=>{CURTAB=tab;shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=(ROLE==='viewer'?'<p class="warn noprint">👁 حساب مشاهدة فقط</p>':'')+html();
+const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
+const TABS=()=>ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'?PERMS.st:PERMS[k]));
+const page=(tab,html)=>{CURTAB=tab;shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=(canEdit(tab==='home'?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
 // pending self-registrations: "تسجيل الطبيب" opens the student form pre-filled (you add fingerprint, system and dates); saving it removes the request
@@ -500,7 +507,7 @@ function changes(old,s){
 }
 // never blocks or breaks a save
 function audit(action,s,detail){
-  const u=auth.currentUser;if(!u||!(isAdminUid(u.uid)||ROLE==='fellow'))return;
+  const u=auth.currentUser;if(!u||!(isAdminUid(u.uid)||ROLE==='staff'))return;
   db.collection('audit').add({at:firebase.firestore.FieldValue.serverTimestamp(),by:u.uid,who:u.email||u.uid,action,sid:s.id||'',name:s.name||'',detail:String(detail||'').slice(0,1500)}).catch(e=>console.error('audit',e));
 }
 async function auditView(){
@@ -1349,7 +1356,7 @@ async function syncSuspend(s){
   for(const l of await all(db.collection('logins').where('sid','==',s.id)))await db.collection('logins').doc(l.id).update({suspended:s.suspended});
   return true}
 async function makeAccount(s){
-  if(ROLE!=='admin'){alert(DENIED);return}
+  if(!canEdit('st')){alert(DENIED);return}
   if(stOf(s)!=='active'&&!s.suspended){s.suspended=true;s.autoSusp=true}
   const fp=String(s.fp||'').replace(/\//g,'');
   if(!fp){alert('الطبيب ملوش رقم بصمة. اكتبه واحفظ الأول.');return}
@@ -1483,6 +1490,7 @@ function topBar(){let b=document.getElementById('topbar');if(!b){b=document.crea
     const g=++gen;
     if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];sid=cur=null;
     if(!user)return;
+    await ensureAdmin(user.uid);if(g!==gen)return;
     isAdmin=isAdminUid(user.uid);let q=col();
     if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended||isFellow(l.sid))return;sid=l.sid;q=q.where('sid','==',sid)}
     btnEl=el('button',B+'border-radius:24px;box-shadow:0 1px 4px #0003;order:1');
@@ -1539,6 +1547,7 @@ function topBar(){let b=document.getElementById('topbar');if(!b){b=document.crea
     const g=++gen;
     if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];
     if(!user)return;
+    await ensureAdmin(user.uid);if(g!==gen)return;
     isAdmin=isAdminUid(user.uid);key='annSeen_'+user.uid;
     if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended||isFellow(l.sid))return}
     btnEl=el('button',B+'border-radius:24px;box-shadow:0 1px 4px #0003;order:2');
@@ -1643,6 +1652,7 @@ auth.onAuthStateChanged(u=>{if(!u){liveOff.forEach(f=>{try{f()}catch(x){}});live
     const g=++gen;
     if(off)off();off=null;btnEl?.remove();box?.remove();btnEl=box=null;list=[];sid=null;
     if(!user)return;
+    await ensureAdmin(user.uid);if(g!==gen)return;
     isAdmin=isAdminUid(user.uid);let q=col();
     if(!isAdmin){const l=await one('logins',user.uid).catch(()=>null);if(g!==gen||!l||l.must||l.suspended||isFellow(l.sid))return;sid=l.sid;q=q.where('sid','==',sid)}
     btnEl=el('button',B+'border-radius:24px;order:4');btnEl.onclick=open_;label();topBar().appendChild(btnEl);
@@ -1764,7 +1774,7 @@ async function fellowsPage(){
 }
 
 async function makeFellowAccount(f){
-  if(ROLE==='viewer'){alert(DENIED);return}
+  if(!canEdit('fel')){alert(DENIED);return}
   const fp=String(f.fp||'').replace(/\//g,'');
   if(!fp){alert('اكتب رقم البصمة واحفظ الأول.');return}
   const email='f'+rand(14)+'@interns.app',pw=rand(8),user='z'+fp;
@@ -1865,30 +1875,37 @@ async function fellowStart(sid){
 }
 
 /* ---------- staff users: managed by the two main admins only ---------- */
-const ROLES={viewer:'مشاهدة فقط',fellow:'مسئول الزمالة'};
+const PRESETS={viewer:{st:'v',req:'v',abs:'v',rep:'v',reg:'v',fel:'v'},fellow:{fel:'e'}};
+const LEVELS=[['','مخفي'],['v','يشوف بس'],['e','يشوف ويعدل']];
+const permsText=p=>SECTIONS.filter(([k])=>p?.[k]).map(([k,l])=>l+(p[k]==='e'?' ✏️':' 👁')).join('، ')||'مفيش';
 const userOk=u=>/^[^@\/\s]{3,30}$/.test(u)&&/\p{L}/u.test(u)&&!/^z/i.test(u);
-async function newStaffLogin(name,role,pw){
+async function newStaffLogin(name,data,pw){
   const email='u'+rand(14)+'@interns.app';
   const cred=await auth2.createUserWithEmailAndPassword(email,pw);await auth2.signOut();
-  await db.collection('staff').doc(cred.user.uid).set({name,role});
+  await db.collection('staff').doc(cred.user.uid).set({name,...data});
   await db.collection('fpmap').doc(name).set({email});
 }
 async function usersPage(){
   track('users',usersPage);
   const U=(await all(db.collection('staff'))).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
   const badPw=p=>p.length<6&&(alert('كلمة السر 6 حروف أو أرقام على الأقل.'),true);
-  page('users',()=>card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label><label>الصلاحية<select id="ur">${opts(Object.entries(ROLES),'viewer')}</select></label>${btn('إضافة',async()=>{
-      const name=digits($('un').value),pw=$('up').value;
+  const selects=(pre,p)=>table(['القسم','الصلاحية'],SECTIONS.map(([k,l])=>[l,`<select id="${pre}_${k}">${opts(LEVELS,p[k]||'')}</select>`]));
+  const readPerms=pre=>Object.fromEntries(SECTIONS.map(([k])=>[k,$(pre+'_'+k).value]).filter(x=>x[1]));
+  const fill=p=>SECTIONS.forEach(([k])=>$('new_'+k).value=p[k]||'');
+  const editPerms=u=>{$('pedit').innerHTML=card('صلاحيات '+esc(u.name),selects('old',u.perms||{})+btn('حفظ الصلاحيات',async()=>{const perms=readPerms('old');await db.collection('staff').doc(u.id).set({name:u.name,perms});DIRTY=false;alert('تم الحفظ ✓\nبتشتغل لما يعمل تحديث للصفحة.');await usersPage()},'p'));$('pedit').scrollIntoView?.()};
+  page('users',()=>card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
+      const name=digits($('un').value),pw=$('up').value,perms=readPerms('new'),full=$('ufull').checked;
       if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
       if(badPw(pw))return;
+      if(full&&!confirm('الأدمن الكامل يقدر يعمل أي حاجة، ويشوف الرسايل، ويضيف ويحذف مستخدمين. تكمل؟'))return;
+      if(!full&&!Object.keys(perms).length)return alert('اختار صلاحية لقسم واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
-      await newStaffLogin(name,$('ur').value,pw);alert('اتعمل المستخدم ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}</div>`)
-    +card('المستخدمين',table(['الاسم','الصلاحية','',''],U.map(u=>[esc(u.name),ROLES[u.role]||'',btn('تغيير كلمة السر',async()=>{
+      await newStaffLogin(name,full?{full:true}:{perms},pw);alert('اتعمل المستخدم ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)
+    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':permsText(u.perms),(u.full?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
         const pw=prompt('كلمة السر الجديدة لـ '+u.name+':');if(pw===null||badPw(pw))return;
-        await newStaffLogin(u.name,u.role,pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()}),
-      btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')]))));
+        await newStaffLogin(u.name,u.full?{full:true}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
+      +btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')])))+'<div id="pedit"></div>');
 }
-
 async function fellowStaffStart(){
   NAV=[];STV=null;
   L=await one('meta','lists').catch(()=>null)||{unis:[...UNIS],rots:[...ROTS]};
