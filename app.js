@@ -944,6 +944,7 @@ async function edit(student,pre,regId){
       read();if(syncEnd&&s.start)s.end=endOf(s.start,s.months);
       if(!student&&s.start)generate(s,firstRot);draw()}});
     $('ak').onchange=orderPick;
+    if(student)showPassed(s);
     if(student){$('dutym').onchange=e=>{if(!e.target.value)return;dmon=e.target.value;loadDuty(dmon)};loadDuty(dmon)}
   };
   draw();
@@ -1270,7 +1271,8 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     const done=new Set((await all(db.collection('passed')).catch(()=>[])).map(x=>x.id));
     const all_=list.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start.slice(0,7)<=month&&r.end.slice(0,7)>=month).map(r=>({s,r})));
     rotNames=[...new Set([...ROTS,...all_.map(x=>x.r.name)])];rotSel=rotNames.includes(exc)?exc:'';
-    rows=all_.filter(x=>!rotSel||x.r.name===rotSel).sort((a,b)=>a.r.name.localeCompare(b.r.name,'ar')||a.s.name.localeCompare(b.s.name,'ar')).map(({s,r})=>[esc(r.name),esc(s.name),esc(s.fp),esc(s.phone),esc(s.uni),dmy(r.start),dmy(r.end),done.has(passId(s.id,r.start))?'✔ اجتاز':'—'])}
+    rows=all_.filter(x=>!rotSel||x.r.name===rotSel).sort((a,b)=>a.r.name.localeCompare(b.r.name,'ar')||a.s.name.localeCompare(b.s.name,'ar')).map(({s,r})=>[esc(r.name),esc(s.name),esc(s.fp),esc(s.phone),esc(s.uni),dmy(r.start),dmy(r.end),done.has(passId(s.id,r.start))?'✔ اجتاز':'✘ لم يسجل'])
+    if(status==='yes'||status==='no')rows=rows.filter(x=>x[7].startsWith(status==='yes'?'✔':'✘'))}
   if(kind==='status'){head=['الاسم','الجامعة','الموبايل','الحالة'];const base=S.filter(inUni);rows=base.filter(s=>!status||stOf(s)===status).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),stName(s)]);foot='<b>'+STATUS.map(([k,l])=>l+': '+base.filter(s=>stOf(s)===k).length).join(' · ')+'</b>'}
   if(kind==='dups'){head=['رقم الوصل','الطبيب','الجامعة','الشهر','التاريخ','المبلغ',''];const g=dupList().map(a=>a.filter(x=>inUni(x.s))).filter(a=>a.length);
     rows=g.flatMap(a=>a.map(x=>[esc(x.p.receipt),esc(x.s.name),esc(x.s.uni),x.mo,dmy(x.p.date),money(x.p.amount),btn('فتح',()=>edit(x.s))]));foot='<b>عدد الأرقام المكررة: '+g.length+'</b>'}
@@ -1303,7 +1305,7 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);if(await notify(part,'تذكير من الإدارة',text)==='fail')failed+=part.length}
     alert(failed?'متبعتش لـ '+failed+' طبيب.':'اتبعت ✓\nبيوصل بس للي مفعلين الإشعارات.')},'p')+'</div>'}
   const pay=kind==='paid'||kind==='unpaid';
-  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],['rot','حسب الروتيشن'],['status','حسب حالة الطبيب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
+  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],['rot','حسب الروتيشن'],['status','حسب حالة الطبيب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="ru">${uniOpts(uni)}</select>${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='rot'?`<select id="rs">${opts([['','اجتاز ولا لأ'],['yes','اللي اجتاز بس'],['no','اللي متسجلش له اجتياز']],status)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 /* ---------- accounts and import ---------- */
@@ -1922,6 +1924,14 @@ async function fellowStaffStart(){
   NAV=[];STV=null;
   L=await one('meta','lists').catch(()=>null)||{unis:[...UNIS],rots:[...ROTS]};
   await fellowsPage();
+}
+
+async function showPassed(s){
+  const at=$('m');
+  const done=new Set((await all(db.collection('passed').where('sid','==',s.id)).catch(()=>[])).map(x=>x.id));
+  if(!at||at!==$('m'))return;
+  const state=r=>done.has(passId(s.id,r.start))?'<b>✔ اجتاز</b>':!r.end||r.end>=today()?'لسه مخلصش':'<span class="warn">✘ متسجلش اجتياز</span>';
+  at.insertAdjacentHTML('beforeend',card('اجتياز الروتيشنات',table(['الروتيشن','من','إلى','الاجتياز'],(s.rotations||[]).filter(r=>r.start).map(r=>[esc(r.name),dmy(r.start),dmy(r.end),state(r)]))));
 }
 
 async function uniCatsPage(){
