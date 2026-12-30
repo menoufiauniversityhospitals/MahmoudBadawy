@@ -517,7 +517,7 @@ async function auditView(){
 }
 /* ---------- full backup ---------- */
 async function backup(){
-  const names=['students','meta','notes','requests','registrations','duties','absences','messages','announcements','fpmap','logins','audit','swaps','fellows','fellowDuties','fellowAbsences','fellowNotes'],data={},failed=[];
+  const names=['students','meta','notes','requests','registrations','duties','absences','messages','announcements','fpmap','logins','audit','swaps','fellows','fellowDuties','fellowAbsences','fellowNotes','passed'],data={},failed=[];
   for(const n of names)try{data[n]=await all(db.collection(n))}catch(e){failed.push(n)}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.download='backup-'+today()+'.json';
   document.body.appendChild(a);a.click();a.remove();
@@ -1266,10 +1266,11 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
   if(kind==='uni'){head=['الجامعة','العدد'];const al=activeOnly().filter(inUni),c={};al.forEach(s=>c[s.uni||'—']=(c[s.uni||'—']||0)+1);rows=Object.entries(c).map(([u,n])=>[esc(u),n]);foot=`<b>الإجمالي (النشطين فقط): ${al.length}</b>`}
   if(kind==='all'){head=['الاسم','الجامعة','البداية','النهاية'];rows=list.map(s=>[esc(s.name),esc(s.uni),dmy(s.start),dmy(s.end)])}
   let rotNames=[],rotSel='';
-  if(kind==='rot'){head=['الروتيشن','الاسم','رقم البصمة','الموبايل','الجامعة','بداية الروتيشن','نهاية الروتيشن'];
+  if(kind==='rot'){head=['الروتيشن','الاسم','رقم البصمة','الموبايل','الجامعة','بداية الروتيشن','نهاية الروتيشن','الاجتياز'];
+    const done=new Set((await all(db.collection('passed')).catch(()=>[])).map(x=>x.id));
     const all_=list.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start.slice(0,7)<=month&&r.end.slice(0,7)>=month).map(r=>({s,r})));
     rotNames=[...new Set([...ROTS,...all_.map(x=>x.r.name)])];rotSel=rotNames.includes(exc)?exc:'';
-    rows=all_.filter(x=>!rotSel||x.r.name===rotSel).sort((a,b)=>a.r.name.localeCompare(b.r.name,'ar')||a.s.name.localeCompare(b.s.name,'ar')).map(({s,r})=>[esc(r.name),esc(s.name),esc(s.fp),esc(s.phone),esc(s.uni),dmy(r.start),dmy(r.end)])}
+    rows=all_.filter(x=>!rotSel||x.r.name===rotSel).sort((a,b)=>a.r.name.localeCompare(b.r.name,'ar')||a.s.name.localeCompare(b.s.name,'ar')).map(({s,r})=>[esc(r.name),esc(s.name),esc(s.fp),esc(s.phone),esc(s.uni),dmy(r.start),dmy(r.end),done.has(passId(s.id,r.start))?'✔ اجتاز':'—'])}
   if(kind==='status'){head=['الاسم','الجامعة','الموبايل','الحالة'];const base=S.filter(inUni);rows=base.filter(s=>!status||stOf(s)===status).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),stName(s)]);foot='<b>'+STATUS.map(([k,l])=>l+': '+base.filter(s=>stOf(s)===k).length).join(' · ')+'</b>'}
   if(kind==='dups'){head=['رقم الوصل','الطبيب','الجامعة','الشهر','التاريخ','المبلغ',''];const g=dupList().map(a=>a.filter(x=>inUni(x.s))).filter(a=>a.length);
     rows=g.flatMap(a=>a.map(x=>[esc(x.p.receipt),esc(x.s.name),esc(x.s.uni),x.mo,dmy(x.p.date),money(x.p.amount),btn('فتح',()=>edit(x.s))]));foot='<b>عدد الأرقام المكررة: '+g.length+'</b>'}
@@ -1720,7 +1721,7 @@ function restoreBackup(){
       if(fp.trim()){const s=data.students.find(x=>digits(x.fp)===digits(fp));if(!s)throw new Error('البصمة دي مش في النسخة.');only=s.id}
       const revive=v=>Array.isArray(v)?v.map(revive):v&&typeof v==='object'?('seconds'in v&&'nanoseconds'in v?new firebase.firestore.Timestamp(v.seconds,v.nanoseconds):Object.fromEntries(Object.entries(v).map(([k,x])=>[k,revive(x)]))):v;
       const ops=[],count={},linked=new Set((await all(db.collection('logins'))).map(l=>l.sid));
-      for(const c of['students','notes','duties','absences','fellows','fellowDuties','fellowAbsences','fellowNotes','logins','fpmap','meta']){
+      for(const c of['students','notes','duties','absences','fellows','fellowDuties','fellowAbsences','fellowNotes','passed','logins','fpmap','meta']){
         const have=new Set((await all(db.collection(c))).map(d=>d.id));
         for(const{id,...d}of data[c]||[]){
           if(have.has(id))continue;
@@ -1746,7 +1747,7 @@ function restoreBackup(){
         }
       }
       if(!ops.length&&!Object.keys(extra).length)return alert('مفيش حاجة محذوفة تسترجع.');
-      const AR={students:'أطباء',notes:'ملاحظات',duties:'نبطشيات',absences:'غياب',logins:'حسابات',fpmap:'يوزرات',meta:'إعدادات',requests:'طلبات إيصالات',registrations:'طلبات تسجيل',messages:'رسائل',announcements:'تعليمات',audit:'سجل التعديلات',swaps:'طلبات تبديل',fellows:'متدربي الزمالة',fellowDuties:'جداول الزمالة',fellowAbsences:'غياب الزمالة',fellowNotes:'ملاحظات الزمالة'};
+      const AR={students:'أطباء',notes:'ملاحظات',duties:'نبطشيات',absences:'غياب',logins:'حسابات',fpmap:'يوزرات',meta:'إعدادات',requests:'طلبات إيصالات',registrations:'طلبات تسجيل',messages:'رسائل',announcements:'تعليمات',audit:'سجل التعديلات',swaps:'طلبات تبديل',fellows:'متدربي الزمالة',fellowDuties:'جداول الزمالة',fellowAbsences:'غياب الزمالة',fellowNotes:'ملاحظات الزمالة',passed:'اجتياز الروتيشنات'};
       if(!confirm('هيرجع:\n'+Object.entries(count).map(([c,n])=>AR[c]+': '+n).join('\n')+'\n\nأي حاجة مسحتها بعد تاريخ النسخة (غياب، نبطشية، رسالة، طلب) ممكن ترجع. تكمل؟'))return;
       for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(([r,d])=>b.set(r,d));await b.commit()}
       const failed=[];
@@ -1898,13 +1899,13 @@ async function usersPage(){
   const fill=p=>SECTIONS.forEach(([k])=>$('new_'+k).value=p[k]||'');
   const editPerms=u=>{$('pedit').innerHTML=card('صلاحيات '+esc(u.name),selects('old',u.perms||{})+btn('حفظ الصلاحيات',async()=>{const perms=readPerms('old');await db.collection('staff').doc(u.id).set({name:u.name,perms});DIRTY=false;alert('تم الحفظ ✓\nبتشتغل لما يعمل تحديث للصفحة.');await usersPage()},'p'));$('pedit').scrollIntoView?.()};
   const RN=[...new Set([...ROTS,...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))].filter(n=>n&&!n.includes('/')))];
-  page('users',()=>card('منسق روتيشن جديد',`<p>المنسق يشوف أسماء أطباء روتيشنه وموبايلاتهم وبداية ونهاية الروتيشن بس.</p><div class="row"><label>اسم المستخدم<input id="cn"></label><label>كلمة السر<input id="cp"></label></div><div class="row">${RN.map((n,i)=>`<label><input type="checkbox" id="cr${i}"> ${esc(n)}</label>`).join('')}</div>${btn('إضافة المنسق',async()=>{
+  page('users',()=>card('منسق روتيشن جديد',`<p>المنسق يشوف أسماء أطباء روتيشنه وموبايلاتهم وبداية ونهاية الروتيشن بس.</p><div class="row"><label>اسم المستخدم<input id="cn"></label><label>كلمة السر<input id="cp"></label></div><div class="row">${RN.map((n,i)=>`<label><input type="checkbox" id="cr${i}"> ${esc(n)}</label>`).join('')}</div><p><label><input type="checkbox" id="cpass"> <b>يقدر يسجل اجتياز الروتيشن</b></label></p>${btn('إضافة المنسق',async()=>{
       const name=digits($('cn').value),pw=$('cp').value,rots=RN.filter((n,i)=>$('cr'+i).checked);
       if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
       if(badPw(pw))return;
       if(!rots.length)return alert('اختار روتيشن واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
-      await newStaffLogin(name,{rots},pw);await syncRoster(true);alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
+      await newStaffLogin(name,{rots,pass:$('cpass').checked},pw);await syncRoster(true);alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
       const name=digits($('un').value),pw=$('up').value,perms=readPerms('new'),full=$('ufull').checked;
       if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
       if(badPw(pw))return;
@@ -1912,9 +1913,9 @@ async function usersPage(){
       if(!full&&!Object.keys(perms).length)return alert('اختار صلاحية لقسم واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
       await newStaffLogin(name,full?{full:true}:{perms},pw);alert('اتعمل المستخدم ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)
-    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.rots?'منسق: '+esc(u.rots.join('، ')):permsText(u.perms),(u.full||u.rots?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
+    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':' · مشاهدة بس'):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).set({name:u.name,rots:u.rots,pass:!u.pass});await usersPage()}):'')+(u.full||u.rots?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
         const pw=prompt('كلمة السر الجديدة لـ '+u.name+':');if(pw===null||badPw(pw))return;
-        await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
+        await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots,pass:!!u.pass}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
       +btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')])))+'<div id="pedit"></div>');
 }
 async function fellowStaffStart(){
@@ -1931,21 +1932,22 @@ async function uniCatsPage(){
 }
 
 /* ---------- rotation coordinators: they read only a small list per rotation (name, mobile, dates), never the students data ---------- */
+// rotation passing: id = intern + rotation start; the coordinator may set it in the last 15 days of the rotation only
+const passId=(sid,start)=>sid+'_'+start;
+const passFrom=end=>{const t=new Date(end+'T12:00:00Z');t.setUTCDate(t.getUTCDate()-14);return t.toISOString().slice(0,10)};
 let RCACHE=null,RTIMER=0,RLAST=0;
 // duty months copied into the roster: previous, current and next
 const rosterMonths=()=>{const[y,m]=thisMonth().split('-').map(Number);return[-1,0,1].map(d=>{const t=new Date(Date.UTC(y,m-1+d,1));return t.toISOString().slice(0,7)})};
 const dutyInfo=docs=>{const o={g:{},mid:[],ov:[]};for(const d of docs){o.g[d.month]=d.group||'';for(const x of d.duties||[])(x.type==='mid'?o.mid:o.ov).push(x.date)}o.mid.sort();o.ov.sort();return o};
-const rosterRows=(duty={})=>{const out={};for(const n of[...ROTS,...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))])if(n&&!n.includes('/'))out[n]=[];
-  for(const x of activeOnly())for(const r of x.rotations||[])if(out[r.name]&&r.start&&r.end)out[r.name].push({name:x.name||'',phone:x.phone||'',uni:x.uni||'',start:r.start,end:r.end,...dutyInfo(duty[x.id]||[])});
+const rosterRows=()=>{const out={};for(const n of[...ROTS,...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))])if(n&&!n.includes('/'))out[n]=[];
+  for(const x of activeOnly())for(const r of x.rotations||[])if(out[r.name]&&r.start&&r.end)out[r.name].push({sid:x.id,name:x.name||'',phone:x.phone||'',uni:x.uni||'',start:r.start,end:r.end});
   for(const l of Object.values(out))l.sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.start.localeCompare(b.start));return out};
-const rowsKey=l=>JSON.stringify(l.map(x=>[x.name,x.phone,x.uni||'',x.start,x.end,Object.entries(x.g||{}).sort(),x.mid||[],x.ov||[]]));
+const rowsKey=l=>JSON.stringify(l.map(x=>[x.name,x.phone,x.uni||'',x.start,x.end,x.sid||'']));
 async function syncRoster(force){
   if(!canEdit('st')||!S.length||(!force&&Date.now()-RLAST<120000))return;
   RLAST=Date.now();
-  const duty={};
-  for(const mo of rosterMonths())for(const d of await all(db.collection('duties').where('month','==',mo)))(duty[d.sid]=duty[d.sid]||[]).push(d);
-  if(!RCACHE)RCACHE=Object.fromEntries((await all(db.collection('roster'))).map(d=>[d.id,rowsKey(d.list||[])]));
-  for(const[n,list] of Object.entries(rosterRows(duty))){const k=rowsKey(list);if(RCACHE[n]===k)continue;await db.collection('roster').doc(n).set({list});RCACHE[n]=k}
+  if(!RCACHE)RCACHE=Object.fromEntries((await all(db.collection('roster'))).map(d=>[d.id,d.ends?rowsKey(d.list||[]):'']));
+  for(const[n,list] of Object.entries(rosterRows())){const k=rowsKey(list);if(RCACHE[n]===k)continue;await db.collection('roster').doc(n).set({list,ends:Object.fromEntries(list.map(x=>[passId(x.sid,x.start),x.end]))});RCACHE[n]=k}
 }
 // manual rebuild: rewrites every list and says what is in them (errors reach the screen)
 async function refreshRoster(){
@@ -1955,9 +1957,12 @@ async function refreshRoster(){
   for(const mo of rosterMonths()){const have=new Set((await all(db.collection('duties').where('month','==',mo))).map(d=>d.sid));lines.push('ليهم جدول شهر '+mo+': '+act.filter(x=>have.has(x.id)).length)}
   alert(lines.join('\n'));
 }
+// also while the program is left open (picks up changes made by interns or other users)
+setInterval(()=>{if(auth.currentUser&&ROLE!=='coord'&&isAdminUid(auth.currentUser.uid))syncRoster().catch(e=>console.error('roster',e))},300000);
 function queueRoster(){clearTimeout(RTIMER);RTIMER=setTimeout(()=>syncRoster().catch(e=>console.error('roster',e)),3000)}
 async function coordStart(st){
   NAV=[];
+  await syncTime(auth.currentUser.uid);
   shell('منسق الروتيشن',[],'');
   $('m').innerHTML=card('أطباء الروتيشن',`<div class="row noprint"><label>الروتيشن<select id="co_r">${opts(st.rots,st.rots[0])}</select></label><label>التقرير عن<select id="co_k">${opts([['month','شهر'],['day','يوم معين'],['range','فترة معينة']],'month')}</select></label>
     <label id="co_wm">الشهر<input type="month" id="co_m" value="${thisMonth()}"></label><label id="co_wa">من يوم<input type="date" id="co_a" value="${today()}"></label><label id="co_wb">إلى يوم<input type="date" id="co_b" value="${today()}"></label><label id="co_ws">النوبة<select id="co_s">${opts([['','كل اللي في الروتيشن'],['am','صباحي'],['mid','ميد 1م–7م'],['ov','مبيت 7م–8ص']],'')}</select></label></div><div id="co_l"></div>`)+exportBar();
@@ -1968,8 +1973,9 @@ async function coordStart(st){
     $('co_wa').firstChild.textContent=k==='day'?'اليوم':'من يوم';
     const m=$('co_m').value,a=k==='month'?m&&m+'-01':$('co_a').value,b=k==='month'?m&&m+'-31':k==='day'?a:$('co_b').value;
     if(!a||!b||a>b){$('co_l').innerHTML='<p class="warn">اختار تاريخ صحيح.</p>';return}
-    const d=await one('roster',r);if(my!==seq||!$('co_l'))return;
-    let l=(d?.list||[]).filter(x=>x.start<=b&&x.end>=a),when=k==='month'?'شهر '+m:k==='day'?'يوم '+dmy(a):'من '+dmy(a)+' إلى '+dmy(b),note='';
+    const[d,passed,duty]=await Promise.all([one('roster',r),all(db.collection('passed').where('rot','==',r)),k==='day'?all(db.collection('duties').where('month','==',a.slice(0,7))):[]]);if(my!==seq||!$('co_l'))return;
+    const bySid={};for(const x of duty)bySid[x.sid]=dutyInfo([x]);
+    let l=(d?.list||[]).map(x=>({...x,...(bySid[x.sid]||{g:{},mid:[],ov:[]})})).filter(x=>x.start<=b&&x.end>=a),when=k==='month'?'شهر '+m:k==='day'?'يوم '+dmy(a):'من '+dmy(a)+' إلى '+dmy(b),note='';
     const sh=k==='day'?$('co_s').value:'';
     // morning groups: sat = Saturday, Sunday, Monday; tue = Tuesday, Wednesday, Thursday
     const wd=new Date(a+'T12:00:00').getDay(),grp=[6,0,1].includes(wd)?'sat':[2,3,4].includes(wd)?'tue':'';
@@ -1979,7 +1985,12 @@ async function coordStart(st){
       const none=l.filter(x=>!x.g?.[a.slice(0,7)]);l=l.filter(isOn[sh]);when+=' · '+{am:'صباحي',mid:'ميد',ov:'مبيت'}[sh];
       if(none.length)note='<p class="warn">فيه '+none.length+' ملهمش جدول مسجل للشهر ده، ومش داخلين في التقرير: '+none.map(x=>esc(x.name)).join('، ')+'</p>';
     }
-    const day=k==='day';
-    $('co_l').innerHTML='<p><b>'+esc(r)+' · '+when+' · العدد: '+l.length+'</b></p>'+note+table(['الاسم','الموبايل','الجامعة',...(day?['النوبة']:[]),'بداية الروتيشن','نهاية الروتيشن'],l.map(x=>[esc(x.name),esc(x.phone),esc(x.uni||''),...(day?[shifts(x)]:[]),dmy(x.start),dmy(x.end)]))};
+    const day=k==='day',done=new Set(passed.map(x=>x.id)),now=today();
+    const passCell=x=>{const id=passId(x.sid,x.start),open=now>=passFrom(x.end)&&now<=x.end,can=!!st.pass,ref=db.collection('passed').doc(id);
+      if(done.has(id))return'<b>✔ اجتاز</b>'+(can&&open?' '+btn('إلغاء',async()=>{if(!confirm('إلغاء اجتياز '+x.name+'؟'))return;await ref.delete();await load()},'d'):'');
+      if(!can)return'—';
+      if(open)return btn('تسجيل اجتياز',async()=>{if(!confirm('تأكيد إن '+x.name+' اجتاز الروتيشن؟'))return;await ref.set({sid:x.sid,rot:r,start:x.start,end:x.end});await load()},'p');
+      return now<passFrom(x.end)?'يفتح يوم '+dmy(passFrom(x.end)):'انتهت مدة التسجيل'};
+    $('co_l').innerHTML='<p><b>'+esc(r)+' · '+when+' · العدد: '+l.length+'</b></p>'+note+table(['الاسم','الموبايل','الجامعة',...(day?['النوبة']:[]),'بداية الروتيشن','نهاية الروتيشن','الاجتياز'],l.map(x=>[esc(x.name),esc(x.phone),esc(x.uni||''),...(day?[shifts(x)]:[]),dmy(x.start),dmy(x.end),passCell(x)]))};
   ['co_r','co_k','co_m','co_a','co_b','co_s'].forEach(x=>$(x).onchange=load);await load();
 }
