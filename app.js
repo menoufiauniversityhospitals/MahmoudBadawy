@@ -1191,22 +1191,41 @@ async function fpStart(file){
 }
 // export every table on the page to a real .xlsx file: one sheet per table, every field in its own column
 const xlNum=v=>/^(0|-?[1-9]\d{0,14})$/.test(v)||/^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(v)||/^-?(0|[1-9]\d{0,14})\.\d+$/.test(v)?+v.replace(/,/g,''):v;
+// every page export: a titled, coloured, fully ruled sheet that prints one page wide (ExcelJS)
 async function exportXlsx(){
-  const X=await loadXLSX(),wb=X.utils.book_new(),used=new Set();
-  const cell=c=>{const i=c.querySelector('input,select,textarea');return xlNum((i?i.value:c.textContent).replace(/\s+/g,' ').trim())};
-  [...document.querySelectorAll('#m table')].forEach(t=>{
-    const trs=[...t.rows].filter(tr=>tr.style.display!=='none'),skip=new Set();
-    trs.forEach(tr=>[...tr.cells].forEach((c,i)=>{if(c.querySelector('button'))skip.add(i)}));
-    const aoa=trs.map(tr=>[...tr.cells].filter((c,i)=>!skip.has(i)).map(cell));
-    if(!aoa.length||!aoa[0].length)return;
-    const ws=X.utils.aoa_to_sheet(aoa);
-    ws['!cols']=aoa[0].map((_,j)=>({wch:Math.min(40,Math.max(8,...aoa.map(r=>String(r[j]??'').length+2)))}));
-    const base=(t.closest('.c')?.querySelector('h2')?.textContent||'Sheet').replace(/[\[\]:*?\/\\]/g,' ').trim().slice(0,26)||'Sheet';
-    let nm=base;for(let k=2;used.has(nm.toLowerCase());k++)nm=base+' '+k;used.add(nm.toLowerCase());
-    X.utils.book_append_sheet(wb,ws,nm)});
-  if(!wb.SheetNames.length)return alert('مفيش جدول يتصدّر في الصفحة دي.');
-  wb.Workbook={Views:[{RTL:true}]};
-  X.writeFile(wb,'export-'+today()+'.xlsx')}
+  try{
+    const E=await loadExcelJS(),wb=new E.Workbook(),used=new Set();
+    const cell=c=>{const i=c.querySelector('input,select,textarea'),extra=c.querySelector('small')?.textContent.trim();
+      const v=(i?i.value+(extra?' '+extra:''):c.textContent).replace(/\s+/g,' ').trim();return xlNum(v)};
+    const line={style:'thin',color:{argb:'FF555555'}},bd={top:line,left:line,bottom:line,right:line};
+    const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}}),F=(o={})=>({name:'Arial',size:11,...o});
+    [...document.querySelectorAll('#m table')].forEach(t=>{
+      const trs=[...t.rows].filter(tr=>tr.style.display!=='none'),skip=new Set();
+      trs.forEach(tr=>[...tr.cells].forEach((c,i)=>{if(c.querySelector('button'))skip.add(i)}));
+      const rows=trs.map(tr=>[...tr.cells].filter((c,i)=>!skip.has(i)).map(cell));
+      if(!rows.length||!rows[0].length)return;
+      const n=rows[0].length,box=t.closest('.c'),title=box?.querySelector('h2')?.textContent.trim()||'تقرير';
+      const sub=box?.querySelector('.ftitle')?.textContent.trim()||'';
+      const base=title.replace(/[\[\]:*?\/\\]/g,' ').trim().slice(0,26)||'Sheet';
+      let nm=base;for(let k=2;used.has(nm.toLowerCase());k++)nm=base+' '+k;used.add(nm.toLowerCase());
+      const ws=wb.addWorksheet(nm,{views:[{rightToLeft:true,state:'frozen',ySplit:3}]});
+      const band=(row,value,font,bg,height)=>{if(n>1)ws.mergeCells(row,1,row,n);const c=ws.getCell(row,1);c.value=value;c.font=F(font);c.fill=fill(bg);c.alignment={horizontal:'center',vertical:'middle'};c.border=bd;ws.getRow(row).height=height};
+      band(1,title,{size:16,bold:true,color:{argb:'FFFFFFFF'}},'FF5B21B6',32);
+      band(2,(sub?sub+'   |   ':'')+'تاريخ التصدير: '+dmy(today()),{bold:true},'FFEDE9FE',22);
+      rows.forEach((r,i)=>{const row=ws.getRow(3+i);
+        r.forEach((v,j)=>{const c=row.getCell(j+1),isName=rows[0][j]==='الاسم'||rows[0][j]==='الطبيب';
+          c.value=v;c.border=bd;c.alignment={horizontal:i&&isName?'right':'center',vertical:'middle',wrapText:true};
+          if(!i){c.font=F({bold:true,color:{argb:'FFFFFFFF'}});c.fill=fill('FF6D28D9')}
+          else{c.font=F({bold:isName});if(!(i%2))c.fill=fill('FFF5F3FF')}})});
+      rows[0].forEach((h,j)=>{ws.getColumn(j+1).width=h==='م'?6:Math.min(36,Math.max(12,...rows.map(r=>String(r[j]??'').length+3)))});
+      ws.pageSetup={paperSize:9,orientation:n>5?'landscape':'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,printTitlesRow:'3:3',margins:{left:.3,right:.3,top:.5,bottom:.5,header:.2,footer:.2}};
+    });
+    if(!wb.worksheets.length)return alert('مفيش جدول يتصدّر في الصفحة دي.');
+    const buf=await wb.xlsx.writeBuffer();
+    const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    const a=document.createElement('a');a.href=url;a.download='export-'+today()+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+  }catch(x){console.error(x);alert('الملف متعملش: '+(x.message||x))}
+}
 function exportBar(){return`<div class="row noprint">${btn('طباعة',()=>print())}${btn('تصدير Excel',exportXlsx)}</div>`}
 // absence limit per rotation: 2 days a month, so a 2-month rotation allows 4 days and a 3-month rotation 6. Count = morning + duty absences.
 const ABS_PER_MONTH=2;
@@ -1468,6 +1487,8 @@ function convert(o){
 }
 
 /* ---------- sticky bar at the top for the message / instruction buttons ---------- */
+// ruled lines around every cell of the on-screen (and printed) tables
+(()=>{const s=document.createElement('style');s.textContent='.tw table th,.tw table td{border:1px solid #8b82b5!important}@media print{.tw table th,.tw table td{border:1px solid #333!important}}';document.head.appendChild(s)})();
 (()=>{const s=document.createElement('style');s.textContent='#topbar:empty{display:none}@media print{#topbar{display:none!important}}';document.head.appendChild(s)})();
 function topBar(){let b=document.getElementById('topbar');if(!b){b=document.createElement('div');b.id='topbar';
   b.style.cssText='position:sticky;top:0;z-index:9999;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:6px 8px;background:#eef3f4;border-bottom:1px solid #d5e0e3';
