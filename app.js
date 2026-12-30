@@ -792,7 +792,7 @@ function students(mode,pre){
     const list=getList(),pages=Math.max(1,Math.ceil(list.length/PER)),noMail=list.filter(x=>!isMail(x.mail)).length,noFpN=list.filter(noFp).length;pg=Math.min(pg,pages-1);
     const part=list.slice(pg*PER,pg*PER+PER),info=list.length?`${list.length} طبيب — المعروض ${pg*PER+1} إلى ${pg*PER+part.length}`+(noFpN?` — <span class="warn">بدون بصمة: ${noFpN}</span>`:'')+(noMail?` — <span class="warn">بدون إيميل: ${noMail}</span>`:'')+(Object.keys(NST).length?` — الإشعارات مفعلة: ${list.filter(s=>NST[s.id]&&NST[s.id].on>0).length} من ${list.length}`:''):'مفيش أطباء بالفلتر ده';
     const pager=pages>1?`<div class="row noprint">${btn('السابق',()=>{pg--;show()})}<span>صفحة ${pg+1} من ${pages}</span>${btn('التالي',()=>{pg++;show()})}</div>`:'';
-    $('lst').innerHTML=`<p>${info}</p>`+table(['الاسم','البصمة','الإيميل','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة','الإشعارات',''],part.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),noFp(s)?'<span class="warn">ناقص</span>':esc(s.fp),isMail(s.mail)?esc(s.mail):'<span class="warn">ناقص</span>',esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),nstText(NST[s.id]),btn('فتح',()=>edit(s))+(certUni(s)&&nearEnd(s)?' '+btn('شهادة',()=>certificate(s)):'')]))+pager;
+    $('lst').innerHTML=`<p>${info}</p>`+table(['الاسم','البصمة','الإيميل','الجامعة','بداية الامتياز','نهاية الامتياز','الروتيشن الحالي','الحالة','الإشعارات',''],part.map(s=>[esc(s.name)+(s.suspended?' <span class="warn">(موقوف)</span>':''),noFp(s)?'<span class="warn">ناقص</span>':esc(s.fp),isMail(s.mail)?esc(s.mail):'<span class="warn">ناقص</span>',esc(s.uni),dmy(s.start),dmy(s.end),curRot(s),stName(s),nstText(NST[s.id]),btn('فتح',()=>edit(s))]))+pager;
     const bs=[...$('lst').querySelectorAll('.row button')];if(pg===0&&bs[0])bs[0].disabled=true;if(pg>=pages-1&&bs[1])bs[1].disabled=true};
   const draw=()=>{pg=0;show()};
   $('q').oninput=draw;$('ev').onchange=$('su').onchange=$('mi').onchange=$('ct').onchange=draw;
@@ -940,7 +940,7 @@ async function edit(student,pre,regId){
         ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>تقدر تعدل الشهر ورقم الوصل والتاريخ والمبلغ مباشرة في الجدول. لو الوصل بيغطي أكتر من شهر، تغيير رقمه أو تاريخه في شهر بيتغير في باقي شهوره. لو مبلغ الإيصال مضاعف لمبلغ الطبيب الشهري بيتسجل تلقائيًا على شهور متتالية. ولو اخترت "أمر دفع" بيتسجل على فترة التدريب كلها بمبلغها كامل. اضغط "حفظ الطبيب" تحت بعد أي تعديل.</p>`)
     +(student?card('الغياب الشهري',(monthsSoFar(s).length?tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??'')}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??'')}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطبيب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطبيب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
-    +`<div class="row">${btn('حفظ الطبيب',save,'p')}${student&&nearEnd(student)&&['private','ahlia'].includes(catOf(student.uni))?btn('📄 إفادة للجامعة',()=>affidavit(student),'p'):''}${student?btn('✉️ مراسلة الطبيب',()=>window.openChat(s.id)):''}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطبيب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطبيب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student&&certUni(s)&&nearEnd(student)?btn('طباعة شهادة',()=>{read();if(payConflict)return;certificate(s)}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{if(await stale())return;const p=await makeAccount(s);if(p){await rebase();alert('كلمة السر المؤقتة للطبيب '+s.name+': '+p)}}):''}${student?btn('حذف الطبيب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();audit('حذف طبيب',s,'بصمة '+(s.fp||''));S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
+    +`<div class="row">${btn('حفظ الطبيب',save,'p')}${student?btn('✉️ مراسلة الطبيب',()=>window.openChat(s.id)):''}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطبيب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطبيب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{if(await stale())return;const p=await makeAccount(s);if(p){await rebase();alert('كلمة السر المؤقتة للطبيب '+s.name+': '+p)}}):''}${student?btn('حذف الطبيب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();audit('حذف طبيب',s,'بصمة '+(s.fp||''));S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
     // start date / duration -> end date automatically; for a NEW student the rotations are laid out automatically too (editable afterwards)
     [['f_start',1],['f_dur',1],['f_sys',0],['f_year',0],['first',0]].forEach(([id,syncEnd])=>{const el=$(id);if(el)el.onchange=()=>{
       if($('first'))firstRot=$('first').value;if(id==='f_sys'||id==='f_year')firstRot='';
@@ -2002,8 +2002,51 @@ async function papersPage(q0=''){
     $('plst').innerHTML='<p>النتايج: '+l.length+(l.length>20?' (المعروض أول 20، اكتب أكتر)':'')+'</p>'+table(['الاسم','البصمة','الجامعة','نهاية الامتياز','الروتيشنات اللي خلصها',''],l.slice(0,20).map(s=>{
       const letter=['private','ahlia'].includes(catOf(s.uni));
       return[esc(s.name),esc(s.fp),esc(s.uni),dmy(s.end),doneRots(s).map(r=>esc(r.name)).join('، ')||'—',
-        (certUni(s)?btn('شهادة',()=>certificate(s),'p'):'')+(letter?btn('إفادة',()=>affidavit(s),'p'):'')||'مفيش نموذج لجامعته']}))};
+        (certUni(s)?btn('شهادة',()=>certificate(s),'p'):'')+(letter?btn('إفادة',()=>affidavit(s),'p'):'')+(catOf(s.uni)==='gov'?btn('إفادة انتظام شهرية',()=>regularity(s),'p'):'')||'مفيش نموذج لجامعته']}))};
   $('pq').oninput=show;show();
+}
+
+/* ---------- monthly regularity letter for government universities: every absence day counts as a day and a half, the fraction is dropped ---------- */
+const ABS_FACTOR=1.5;
+const daysText=v=>{const n=Math.floor(v),h=v-n?' ونصف':'';return n===0?(h?'نصف يوم':'0 يوم'):n===1?(h?'يوم ونصف':'يوم واحد'):n===2?(h?'يومين ونصف':'يومين'):ARD(n)+(n<=10?' أيام':' يوم')+h};
+async function regularity(s){
+  const sg=(await one('meta','affSign').catch(()=>null))?.list||AFF_SIGN;
+  const SG=sg.filter(x=>!/عميد/.test(x.t));
+  const ab=await all(db.collection('absences').where('sid','==',s.id));
+  const d=v=>ARD(v.split('-').map(Number).join('/'));
+  const uni=/^(ال)?جامع/.test(s.uni||'')?s.uni:'جامعة '+(s.uni||'');
+  const prev=(()=>{const[y,m]=thisMonth().split('-').map(Number);return new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7)})();
+  $('certov')?.remove();
+  if(!document.getElementById('certcss')){const st=document.createElement('style');st.id='certcss';st.textContent=CERT_CSS;document.head.appendChild(st)}
+  const ov=document.createElement('div');ov.id='certov';
+  ov.innerHTML=`<div class="bar"><button id="rgp">طباعة</button><button class="x" id="rgx">إغلاق</button>
+<span class="tl">الشهر <input type="month" id="rgm" value="${prev}"></span><span class="tl"><select id="rgg"><option value="m">طبيب</option><option value="f">طبيبة</option></select></span><span class="tl">أيام الغياب المسجلة <input type="number" id="rga" min="0" max="31" step="1"></span><span class="tl">مسافة أعلى الصفحة (سم) <input type="number" id="rgt" min="0" max="12" step="0.5" value="3"></span>
+<div class="pn" id="rgi"></div><div>أي سطر في الإفادة تقدر تدوس عليه وتعدله قبل الطباعة.</div></div>
+<div id="certwrap"><div id="certsheet"><div id="certin"></div></div></div>`;
+  document.body.appendChild(ov);
+  const wrap=$('certwrap'),sheet=$('certsheet'),inn=$('certin');
+  const fit=()=>{const k=Math.min(1,(innerWidth-20)/794);sheet.style.transform='scale('+k+')';wrap.style.width=794*k+'px';wrap.style.height=sheet.offsetHeight*k+'px'};
+  const ed=(x,style='',cls='')=>`<div class="${cls}" style="${style}" contenteditable="true">${x}</div>`;
+  const range=()=>{const m=$('rgm').value;if(!m)return null;let a=m+'-01',b=new Date(Date.UTC(+m.slice(0,4),+m.slice(5,7),0)).toISOString().slice(0,10);if(s.start&&s.start>a)a=s.start;if(s.end&&s.end<b)b=s.end;return a<=b?{m,a,b}:null};
+  // a monthly total, when one was entered, replaces the daily records
+  const recorded=r=>{const mt=ab.find(x=>x.monthly&&x.month===r.m);return mt?(+mt.am||0)+(+mt.duty||0):ab.filter(x=>!x.monthly&&x.date>=r.a&&x.date<=r.b).length};
+  const draw=()=>{const r=range(),f=$('rgg').value==='f';
+    if(!r){inn.innerHTML='';$('rgi').innerHTML='<span class="warn">الشهر ده بره فترة تدريب الطبيب.</span>';return fit()}
+    const rots=[...new Set((s.rotations||[]).filter(x=>x.start&&x.end&&x.start<=r.b&&x.end>=r.a).sort((a,b)=>a.start.localeCompare(b.start)).map(x=>x.name))];
+    const n=Math.max(0,+$('rga').value||0),v=Math.floor(n*ABS_FACTOR);   // the half day is dropped from the total
+    $('rgi').innerHTML=`المسجل: ${n} يوم · المحسوب في الإفادة (اليوم بيوم ونصف، والكسر بيتشال): <b>${v}</b>`+(r.b>today()?' · <span class="warn">الشهر لسه مخلصش</span>':'')+(rots.length?'':' · <span class="warn">مفيش روتيشن مسجل للشهر ده</span>');
+    const abs=n?`${f?'وتغيبت':'وتغيب'} ${daysText(v)} فقط خلال فترة التدريب .`:`${f?'ولم تتغيب':'ولم يتغيب'} خلال فترة التدريب .`;
+    inn.innerHTML=ed('السيد الأستاذ الدكتور / المدير التنفيذي بمستشفيات '+esc(uni),'font-size:25px','c')+ed('تحية طيبـــــــة - وبعـــــــــــد ...','margin-bottom:24px','c')
+      +ed(`نتشرف بأن نحيط سيادتكم علما بأن ${f?'الطبيبة':'الطبيب'} / ${esc(s.name)} ${f?'طبيبة بشرية':'طبيب بشرى'} امتياز من طرفكم ${f?'منتظمة':'منتظم'} بالعمل خلال الفترة من ${d(r.a)} وحتى ${d(r.b)} بدورة (${esc(rots.join(' و '))}) ${abs}`,'','par')
+      +ed('- برجاء التكرم نحو اتخاذ اللازم.','margin-top:24px')+ed('" و تفضلوا بقبول وافر التحية "','margin:14px 0 40px','c')
+      +`<table class="sg"><tr>${SG.map(x=>`<td><div contenteditable="true">${esc(x.t)}</div></td>`).join('')}</tr><tr>${SG.map(x=>`<td><div contenteditable="true" style="margin-top:34px">${esc(x.n)}</div></td>`).join('')}</tr></table>`;
+    fit()};
+  const month=()=>{const r=range();$('rga').value=r?recorded(r):0;draw()};
+  const look=()=>{sheet.style.paddingTop=(+$('rgt').value||0)+'cm';fit()};
+  $('rgg').value=s.cert?.gender==='f'?'f':'m';$('rgg').onchange=draw;$('rgm').onchange=month;$('rga').oninput=draw;$('rgt').oninput=look;month();look();
+  window.onresize=fit;
+  $('rgp').onclick=()=>{if(!range())return alert('اختار شهر داخل فترة التدريب.');print()};
+  $('rgx').onclick=()=>{ov.remove();window.onresize=null};
 }
 
 async function uniCatsPage(){
