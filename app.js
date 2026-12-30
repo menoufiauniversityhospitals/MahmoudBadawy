@@ -497,7 +497,7 @@ async function adminStart(){
 }
 const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
 const TABS=()=>PERMS.fp&&ROLE==='staff'?[['abs','رفع البصمة',fpPage],['fel','تقارير الحضور',()=>fpReport()],['rep','تقارير الأطباء',()=>fpInterns()]]:ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'?PERMS.st:PERMS[k]));
-const page=(tab,html)=>{CURTAB=tab;queueRoster();shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=(PERMS.fp&&ROLE==='staff'||canEdit(tab==='home'?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
+const page=(tab,html)=>{CURTAB=tab;queueRoster();shell('لوحة الأدمن',TABS(),tab);if(PERMS.fp&&ROLE==='staff')officerLook();$('m').innerHTML=(PERMS.fp&&ROLE==='staff'||canEdit(tab==='home'?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
 // pending self-registrations: "تسجيل الطبيب" opens the student form pre-filled (you add fingerprint, system and dates); saving it removes the request
@@ -2240,7 +2240,7 @@ async function coordStart(st){
 /* ---------- fingerprint officer: upload the report, and print who is scheduled (morning / night shifts) ---------- */
 async function fpPage(){
   track('fpup',fpPage);
-  page('abs',()=>card('رفع تقرير البصمة','<p>ارفع تقرير البصمة (ملف Excel) والبرنامج يحسب غياب أطباء الامتياز والزمالة من جدول كل واحد. راجع النتيجة قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls"><div id="fpbox"></div>'));
+  page('abs',()=>card('رفع تقرير البصمة',`<div class="fsteps noprint"><div><b>1</b><br>اختار ملف Excel</div><div><b>2</b><br>حدد الفترة واحسب الغياب</div><div><b>3</b><br>راجع النتيجة واحفظ</div></div><label class="fdrop"><span>📄</span>دوس هنا واختار تقرير البصمة (Excel)<input type="file" id="fpf" accept=".xlsx,.xls"></label><p>البرنامج بيحسب غياب أطباء الامتياز والزمالة من جدول كل واحد.</p><div id="fpbox"></div>`));
   $('fpf').onchange=e=>{const f=e.target.files[0];if(!f)return;if(!/\.xlsx?$/i.test(f.name))return alert('ارفع ملف Excel بس (xlsx أو xls).');fpStart(f)};
 }
 // the fingerprint officer's list of interns by status: names, fingerprint numbers and training dates
@@ -2249,10 +2249,73 @@ async function fpInterns(st='active'){
   S=await all(db.collection('students'));
   const list=S.filter(x=>st==='all'||stOf(x)===st).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar'));
   const label=st==='all'?'كل الأطباء':STATUS.find(x=>x[0]===st)[1];
-  page('rep',()=>card('تقارير الأطباء',`<div class="row noprint"><label>الحالة<select id="fst">${opts([['active','النشطين'],['dropped','المنقطعين'],['evacuated','الإخلاءات'],['seconded','المنتدبين'],['all','الكل']],st)}</select></label><label>بحث بالاسم أو البصمة<input id="fq2"></label></div><p><b>${label} · العدد: ${list.length}</b></p><div id="fitbl">`
+  const many=k=>S.filter(x=>k==='all'||stOf(x)===k).length;
+  page('rep',()=>card('تقارير الأطباء',`<div class="fchips noprint">${[['active','النشطين'],['dropped','المنقطعين'],['evacuated','الإخلاءات'],['seconded','المنتدبين'],['all','الكل']].map(([k,l])=>btn(l+' ('+many(k)+')',()=>fpInterns(k),k===st?'p':'')).join('')}</div><div class="fbar noprint"><label>بحث بالاسم أو البصمة<input id="fq2" placeholder="اكتب اسم أو رقم"></label></div><p class="ftitle"><b>${label} · العدد: ${list.length}</b></p><div id="fitbl" class="cards">`
     +table(['الاسم','رقم البصمة','الحالة','بداية التدريب','نهاية التدريب'],list.map(x=>[esc(x.name),esc(x.fp),stName(x),dmy(x.start),dmy(x.end)]))+'</div>'+exportBar()));
-  $('fst').onchange=()=>fpInterns($('fst').value);
+  labelCells($('fitbl'));
   $('fq2').oninput=()=>{const q=digits($('fq2').value);document.querySelectorAll('#fitbl tbody tr').forEach(tr=>tr.style.display=!q||tr.textContent.includes(q)?'':'none')};
+}
+/* ---------- fingerprint officer screens ---------- */
+const FP_CSS=`
+body.fpo .wrap{max-width:1150px}
+body.adm.fpo nav button:nth-child(1)::before{content:"📤"}
+body.adm.fpo nav button:nth-child(2)::before{content:"📋"}
+body.adm.fpo nav button:nth-child(3)::before{content:"👥"}
+body.fpo .c{box-shadow:0 2px 10px #6d28d912}
+body.fpo .c h2{font-size:19px;border-bottom:2px solid var(--tint);padding-bottom:8px}
+.fbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;background:var(--zebra);border:1px solid var(--line);border-radius:14px;padding:4px 12px 12px}
+.fstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:12px 0}
+.fstats>div{border-radius:14px;padding:8px 12px;background:#ede9fe;color:#4c1d95;font-size:13px}
+.fstats b{display:block;font-size:24px;line-height:1.3}
+.fstats>div:nth-child(2){background:#fef3c7;color:#78350f}
+.fstats>div:nth-child(3){background:#fee2e2;color:#991b1b}
+.fstats>div:nth-child(4){background:#dbeafe;color:#1e3a8a}
+.fchips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 12px}
+.fchips button{border-radius:20px}
+.ftitle{font-size:15px;margin:4px 0 8px}
+body.fpo th{background:var(--pri);color:#fff}
+body.fpo th,body.fpo td{text-align:center}
+body.fpo td.nm,body.fpo th.nm{text-align:right;font-weight:700}
+body.fpo .ae{text-align:center;font-weight:700;font-size:16px;padding:6px}
+body.fpo .ae.has{background:#fee2e2;border-color:#fca5a5;color:#991b1b}
+.fsave{position:sticky;bottom:10px;z-index:5;background:#fff;border:1px solid var(--line);border-radius:14px;padding:8px;margin:10px 0;box-shadow:0 3px 14px #0002;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;color:var(--mut)}
+.fdrop{display:block;text-align:center;border:2px dashed var(--pri);border-radius:18px;background:var(--zebra);padding:26px 14px;margin:12px 0;cursor:pointer;color:var(--pri);font-size:16px;font-weight:700}
+.fdrop span{display:block;font-size:40px}
+.fdrop input{display:block;margin:12px auto 0;font-weight:400}
+.fsteps{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:10px 0}
+.fsteps>div{background:var(--tint);border-radius:14px;padding:10px;text-align:center;font-size:14px}
+.fsteps b{display:inline-block;width:28px;height:28px;line-height:28px;border-radius:50%;background:var(--pri);color:#fff;margin-bottom:4px}
+@media (max-width:700px){
+  body.fpo #backBtn{bottom:88px!important}
+  body.fpo .fsave{bottom:88px;background:none;border:0;box-shadow:none;padding:0;justify-content:flex-start;pointer-events:none}
+  body.fpo .fsave span{display:none}
+  body.fpo .fsave button{pointer-events:auto;box-shadow:0 3px 12px #0004}
+  body.fpo .cards .tw{border:0;overflow:visible}
+  body.fpo .cards table,body.fpo .cards tbody,body.fpo .cards tr,body.fpo .cards td{display:block;width:auto!important}
+  body.fpo .cards table{background:none}
+  body.fpo .cards tr:first-child:has(th){display:none}
+  body.fpo .cards tr{border:1px solid var(--line);border-radius:14px;margin-bottom:10px;overflow:hidden;background:#fff}
+  body.fpo .cards td{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;border-top:1px solid var(--line);background:#fff!important;padding:7px 12px}
+  body.fpo .cards td::before{content:attr(data-l);color:var(--mut);font-size:12px;text-align:right;white-space:nowrap}
+  body.fpo .cards td.sn{display:none!important}
+  body.fpo .cards td.nm{background:var(--tint)!important;border-top:0;justify-content:flex-start;font-size:16px}
+  body.fpo .cards td.nm::before{content:none}
+}
+@media print{
+  body.fpo th{background:#eee!important;color:#000}
+  body.fpo .ae{border:0;background:none!important;color:#000;width:auto!important}
+  .fstats,.fsteps,.fchips{display:none}
+}`;
+function officerLook(){
+  if(!document.getElementById('fpcss')){const st=document.createElement('style');st.id='fpcss';st.textContent=FP_CSS;document.head.appendChild(st)}
+  document.body.classList.add('fpo');
+  const h=document.querySelector('header b');if(h)h.textContent='مسئول البصمة';
+}
+// column names on every cell (the phone layout shows each row as a card) and the name column highlighted
+function labelCells(box){
+  const t=box&&box.querySelector('table');if(!t)return;
+  const heads=[...t.rows[0].cells].map(c=>c.textContent.trim()),name=heads.indexOf('الاسم');
+  [...t.rows].forEach(tr=>[...tr.cells].forEach((c,i)=>{c.dataset.l=heads[i];if(i===name)c.classList.add('nm')}));
 }
 let ABSN=0;   // officer edits the admin has not looked at yet
 async function fpReport(kind='intern',month=thisMonth()){
@@ -2312,7 +2375,9 @@ async function fpReport(kind='intern',month=thisMonth()){
     DIRTY=false;alert('تم الحفظ ✓');await fpReport(kind,month);
   }
   if(!$('app'))return;
-  page('fel',()=>card('تقارير الحضور',`<div class="row noprint"><label>التقرير<select id="fk">${opts([['intern','أطباء الامتياز'],['fellow','أطباء الزمالة']],kind)}</select></label><label>الشهر<input type="month" id="fmo" value="${month}"></label><label>بحث بالاسم أو البصمة<input id="fs"></label></div>`+(typing?`<p class="noprint">اكتب عدد أيام الغياب في الخانة، وبعدها دوس حفظ.</p><div class="row noprint">${btn('💾 حفظ الغياب',saveTyped,'p')}</div>`:'')+`<p><b>${kind==='intern'?'أطباء الامتياز':'أطباء الزمالة'} · شهر ${month} · العدد: ${rows.length}</b></p><div id="ftbl">`+table(head,rows)+'</div>'+exportBar()));
+  page('fel',()=>card('تقارير الحضور',`<div class="fbar noprint"><label>التقرير<select id="fk">${opts([['intern','أطباء الامتياز'],['fellow','أطباء الزمالة']],kind)}</select></label><label>الشهر<input type="month" id="fmo" value="${month}"></label><label>بحث بالاسم أو البصمة<input id="fs" placeholder="اكتب اسم أو رقم"></label></div>`+`<div class="fstats"><div>العدد<b>${rows.length}</b></div><div>عليهم غياب<b>${Object.keys(who).filter(id=>num(id,'am')+num(id,'duty')>0).length}</b></div><div>أيام غياب صباحي<b>${Object.keys(who).reduce((t,id)=>t+num(id,'am'),0)}</b></div><div>غياب نوبتجيات<b>${Object.keys(who).reduce((t,id)=>t+num(id,'duty'),0)}</b></div></div><p class="ftitle"><b>${kind==='intern'?'أطباء الامتياز':'أطباء الزمالة'} · شهر ${month}</b></p><div id="ftbl" class="cards">`+table(head,rows)+'</div>'+(typing?`<div class="fsave noprint"><span>اكتب عدد أيام الغياب وبعدها احفظ</span>${btn('💾 حفظ الغياب',saveTyped,'p')}</div>`:'')+exportBar()));
+  labelCells($('ftbl'));
+  document.querySelectorAll('.ae').forEach(i=>{const mark=()=>i.classList.toggle('has',+digits(i.value)>0);i.addEventListener('input',mark);mark()});
   $('fk').onchange=$('fmo').onchange=()=>{if($('fmo').value)fpReport($('fk').value,$('fmo').value)};
   $('fs').oninput=()=>{const q=digits($('fs').value);document.querySelectorAll('#ftbl tbody tr').forEach(tr=>tr.style.display=!q||tr.textContent.includes(q)?'':'none')};
 }
