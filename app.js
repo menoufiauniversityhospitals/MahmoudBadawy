@@ -490,6 +490,7 @@ async function adminStart(){
   liveOff.forEach(f=>{try{f()}catch(x){}});liveOff=[];
   liveOff.push(db.collection('registrations').onSnapshot(sn=>{if(sn.size===REGN)return;REGN=sn.size;if(curKey()==='home')home()},e=>console.error('live reg',e)));
   liveOff.push(db.collection('requests').where('status','==','pending').onSnapshot(sn=>{const n=sn.docs.map(d=>({id:d.id,...d.data()}));if(n.length===R.length&&n.every((x,i)=>R[i]&&R[i].id===x.id))return;R=n;if(curKey()==='home')home()},e=>console.error('live req',e)));
+  if(ROLE==='admin')liveOff.push(db.collection('absEdits').where('seen','==',false).onSnapshot(sn=>{if(sn.size===ABSN)return;ABSN=sn.size;if(curKey()==='home')home()},e=>console.error('live absEdits',e)));
   // students added after publishing get the saved default (only missing ones, server time)
   if(synced&&ROLE==='admin')try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(ROLE==='admin'&&dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
@@ -555,8 +556,10 @@ async function homeExtra(){
   try{const sts=activeOnly(),lo=sts.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
     const[mon,day]=await Promise.all([all(db.collection('absences').where('month','>=',lo.slice(0,7)).where('month','<=',month)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
     over=absOver(sts,month,mon,day).length}catch(e){console.error('home',e)}
+  if(ROLE==='admin')try{ABSN=(await all(db.collection('absEdits').where('seen','==',false))).length}catch(e){console.error('absEdits',e)}
   if(curKey()!=='home'||document.getElementById('homeX'))return;
-  $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="row noprint">'+btn('تعدوا حد الغياب: '+over,()=>report('abslimit'))+btn('تدريبهم هيخلص خلال 30 يوم: '+endingSoon().length,()=>report('ending'))+btn('رسائل جديدة: '+(window.unreadChats?.()||0),()=>window.openInbox?.())+btn('💾 نسخة احتياطية',backup)+btn('♻️ استرجاع نسخة',restoreBackup)+btn('📜 سجل التعديلات',auditView)+'</div>');
+  if(ROLE==='admin'&&ABSN)$('m').insertAdjacentHTML('afterbegin','<div class="c"><b class="warn">⚠ مسئول البصمة عدّل الغياب ('+ABSN+' تعديل جديد)</b><div class="row">'+btn('شوف التعديلات',absEditsView,'p')+'</div></div>');
+  $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="row noprint">'+btn('تعدوا حد الغياب: '+over,()=>report('abslimit'))+btn('تدريبهم هيخلص خلال 30 يوم: '+endingSoon().length,()=>report('ending'))+btn('رسائل جديدة: '+(window.unreadChats?.()||0),()=>window.openInbox?.())+btn('💾 نسخة احتياطية',backup)+btn('♻️ استرجاع نسخة',restoreBackup)+btn('📜 سجل التعديلات',auditView)+(ROLE==='admin'?btn('✏️ تعديلات مسئول البصمة',absEditsView):'')+'</div>');
 }
 const saveLists=()=>db.collection('meta').doc('lists').set({unis:L.unis,rots:L.rots});
 const active=()=>S.filter(s=>!s.evacuated);
@@ -1017,10 +1020,16 @@ function requests(){
   page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطبيب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(monthLabel(r)),esc(r.receipt)+(dupReceipt(r.receipt,{reqId:r.id})?' <span class="warn">(رقم مكرر: '+esc(dupReceipt(r.receipt,{reqId:r.id}))+')</span>':''),dmy(r.date),money(r.amount)+(s?.fee&&s.fee*(r.n||1)!==r.amount?' <span class="warn">(المطلوب '+money(s.fee*(r.n||1))+')</span>':''),btn('تعديل المدة',()=>editReq(r))+' '+btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
 }
 // a saved monthly total replaces the dated days in letters and reports, so a manual add or cancel has to move it too
-async function bumpMonth(sid,date,kind,d){
-  const month=date.slice(0,7),ref=db.collection('absences').doc(sid+'_m_'+month),g=await ref.get();if(!g.exists)return;
+async function bumpMonth(sid,date,kind,d,coll='absences'){
+  const month=date.slice(0,7),ref=db.collection(coll).doc(sid+'_m_'+month),g=await ref.get();if(!g.exists)return;
   const x=g.data(),k=kind==='duty'?'duty':'am';
   await ref.set({sid,month,monthly:true,am:+x.am||0,duty:+x.duty||0,[k]:Math.max(0,(+x[k]||0)+d)});
+}
+async function absEditsView(){
+  track('absedits',absEditsView);
+  const l=(await db.collection('absEdits').orderBy('at','desc').limit(200).get()).docs.map(d=>({id:d.id,...d.data()})),fresh=l.filter(x=>!x.seen);
+  page('home',()=>card('تعديلات مسئول البصمة على الغياب',(fresh.length?btn('✓ تمت المشاهدة',async()=>{for(const x of fresh)await db.collection('absEdits').doc(x.id).update({seen:true});ABSN=0;await absEditsView()},'p'):'')
+    +table(['','الوقت','مين عدّل','الطبيب','النوع','الشهر','التعديل'],l.map(x=>[x.seen?'':'<b class="warn">جديد</b>',x.at?.toDate?x.at.toDate().toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'',esc(x.who),esc(x.name),x.group==='fellow'?'زمالة':'امتياز',esc(x.month),esc(x.detail)]))));
 }
 async function absences(month=thisMonth()){
   track('abs',()=>absences(month));
@@ -1153,6 +1162,7 @@ async function fpStart(file){
         const manual=new Set(old.filter(x=>x.src!=='fp').map(x=>x.id));
         for(const p of fpicked){const id=p.sid+'_'+p.date+'_'+p.kind;if(!manual.has(id))fops.push({ref:db.collection('fellowAbsences').doc(id),data:{sid:p.sid,date:p.date,kind:p.kind,src:'fp'}})}
         old.forEach(x=>{if(x.src==='fp'&&felIds.has(x.sid)&&!ids.has(x.id))fops.push({ref:db.collection('fellowAbsences').doc(x.id),del:true})});
+        if($('fc_sync').checked)for(const m of months)(await all(db.collection('fellowAbsences').where('month','==',m))).forEach(t=>{if(felIds.has(t.sid))fops.push({ref:db.collection('fellowAbsences').doc(t.id),del:true})});
         for(let i=0;i<fops.length;i+=400){const b=db.batch();fops.slice(i,i+400).forEach(o=>o.del?b.delete(o.ref):b.set(o.ref,o.data));await b.commit()}
       }
       const ex0=await all(db.collection('absences').where('date','>=',months[0]+'-01').where('date','<=',months[months.length-1]+'-31'));
@@ -1831,7 +1841,10 @@ const FDT=[['day','يوم عمل'],['mid','ميد 1م–7م'],['overnight','مب
 const fdName=t=>(FDT.find(x=>x[0]===t)||[,''])[1];
 const fEnd=(start,n)=>start&&n>0?endOf(start,n):'';
 const byDate=(a,b)=>a.date.localeCompare(b.date);
-const absTotals=a=>'<p><b>الإجمالي: صباحي '+a.filter(x=>x.kind!=='duty').length+' · نبطشيات '+a.filter(x=>x.kind==='duty').length+'</b></p>';
+// totals per month: a saved monthly number replaces that month's dated records
+const absTotals=a=>{const m={};a.filter(x=>x.date).forEach(x=>{const k=x.date.slice(0,7);(m[k]=m[k]||{am:0,duty:0})[x.kind==='duty'?'duty':'am']++});
+  a.filter(x=>x.monthly).forEach(x=>m[x.month]={am:+x.am||0,duty:+x.duty||0});const t=k=>Object.values(m).reduce((n,v)=>n+v[k],0);
+  return'<p><b>الإجمالي: صباحي '+t('am')+' · نبطشيات '+t('duty')+'</b></p>'};
 
 /* ---------- nobody is registered twice ---------- */
 const nameKey=v=>normAr(v).replace(/\s+/g,'').toLowerCase();
@@ -1921,8 +1934,8 @@ async function fellowEdit(id){
     ${f.loginFp?'<p>اليوزر: <b dir="ltr">'+esc(f.loginFp)+'</b></p>':''}`)
     +(isNew?'<p>احفظ البيانات الأول، وبعدها يظهر الجدول والغياب والملاحظات.</p>':
     card('جدول التشغيل',`<label>الشهر<input type="month" id="fm" value="${thisMonth()}"></label><div id="fdbox"></div>`)
-    +card('الغياب',`<div class="row noprint"><label>التاريخ<input type="date" id="fad" value="${today()}"></label><select id="fak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select>${btn('تسجيل غياب',async()=>{const date=$('fad').value,kind=$('fak').value;if(!date)return;await db.collection('fellowAbsences').doc(f.id+'_'+date+'_'+kind).set({sid:f.id,date,kind});await redo()},'p')}</div>`
-      +absTotals(abs)+table(['التاريخ','النوع',''],abs.sort(byDate).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('fellowAbsences').doc(x.id).delete();await redo()},'d')])))
+    +card('الغياب',`<div class="row noprint"><label>التاريخ<input type="date" id="fad" value="${today()}"></label><select id="fak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select>${btn('تسجيل غياب',async()=>{const date=$('fad').value,kind=$('fak').value;if(!date)return;const ref=db.collection('fellowAbsences').doc(f.id+'_'+date+'_'+kind),had=(await ref.get()).exists;await ref.set({sid:f.id,date,kind});if(!had)await bumpMonth(f.id,date,kind,1,'fellowAbsences');await redo()},'p')}</div>`
+      +absTotals(abs)+table(['التاريخ','النوع',''],abs.filter(x=>x.date).sort(byDate).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('fellowAbsences').doc(x.id).delete();await bumpMonth(f.id,x.date,x.kind,-1,'fellowAbsences');await redo()},'d')])))
     +card('ملاحظات (للأدمن بس)',`<textarea id="fn" rows="4" style="width:100%">${esc(notes)}</textarea>${btn('حفظ الملاحظات',async()=>{await db.collection('fellowNotes').doc(f.id).set({text:$('fn').value});DIRTY=false;alert('تم الحفظ ✓')},'p')}`)));
   $('m').classList.add('stp');
   if(isNew)for(const k of['name','nid','fno','fp','phone'])$('e_'+k).onchange=async()=>{read();const t=findTwin(await all(db.collection('fellows')),f,null);if(t)await twinStop(t,async x=>{NAV.pop();await fellowEdit(x.id)})};
@@ -1963,8 +1976,8 @@ async function fellowStart(sid,skip){
       const load=async()=>{const mo=$('vm').value;if(!mo)return;const d=await one('fellowDuties',sid+'_'+mo);if($('vbox'))$('vbox').innerHTML=table(['التاريخ','النوع'],(d?.duties||[]).map(x=>[dmy(x.date),fdName(x.type)]))};
       $('vm').onchange=load;await load();
     }
-    if(tab==='abs'){const a=(await all(db.collection('fellowAbsences').where('sid','==',sid))).sort(byDate);
-      m.innerHTML=card('الغياب',absTotals(a)+table(['التاريخ','النوع'],a.map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي'])))}
+    if(tab==='abs'){const a=await all(db.collection('fellowAbsences').where('sid','==',sid));
+      m.innerHTML=card('الغياب',absTotals(a)+table(['التاريخ','النوع'],a.filter(x=>x.date).sort(byDate).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي'])))}
   };
   NAV=[];await go('home');
 }
@@ -2230,17 +2243,26 @@ async function fpPage(){
   page('abs',()=>card('رفع تقرير البصمة','<p>ارفع تقرير البصمة (ملف Excel) والبرنامج يحسب غياب أطباء الامتياز والزمالة من جدول كل واحد. راجع النتيجة قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls"><div id="fpbox"></div>'));
   $('fpf').onchange=e=>{const f=e.target.files[0];if(!f)return;if(!/\.xlsx?$/i.test(f.name))return alert('ارفع ملف Excel بس (xlsx أو xls).');fpStart(f)};
 }
+let ABSN=0;   // officer edits the admin has not looked at yet
 async function fpReport(kind='intern',month=thisMonth()){
   track('fprep',()=>fpReport(kind,month));
   const[y,m]=month.split('-').map(Number),last=new Date(Date.UTC(y,m,0)).getUTCDate();
   const dates=Array.from({length:last},(_,i)=>month+'-'+pad(i+1));
   const dayList=a=>a.length?a.map(d=>+d.slice(8)).join('، '):'—';
-  const absent={};
+  const coll=kind==='intern'?'absences':'fellowAbsences',absent={},typed={};
+  for(const t of await all(db.collection(coll).where('month','==',month)))if(t.monthly)typed[t.sid]=t;
   for(const a of await all(db.collection(kind==='intern'?'absences':'fellowAbsences').where('date','>=',dates[0]).where('date','<=',dates[last-1])))(absent[a.sid]=absent[a.sid]||{am:new Set(),duty:new Set()})[a.kind==='duty'?'duty':'am'].add(a.date);
   const count=set=>set&&set.size?set.size+' ('+dayList([...set].sort())+')':'0';
-  const split=(sid,days)=>[dayList(days),count(absent[sid]?.am)];
-  const gone=sid=>count(absent[sid]?.duty);
-  const HEAD=['أيام الصباحي بالجدول','غياب صباحي','النوبتجيات بالجدول','غياب النوبتجيات'],NONE='<span class="warn">مفيش جدول</span>';
+  const WDN=['أحد','اثنين','ثلاثاء','أربعاء','خميس','جمعة','سبت'];
+  const wdays=nums=>[...new Set(nums)].sort((a,b)=>(a+1)%7-(b+1)%7).map(n=>WDN[n]).join('، ')||'—';
+  const typing=!!PERMS.fp&&ROLE==='staff',who={};
+  // a saved monthly number wins over the dated records
+  const num=(sid,k)=>typed[sid]?+typed[sid][k]||0:absent[sid]?.[k].size||0;
+  const field=(sid,k)=>{const n=num(sid,k),set=absent[sid]?.[k],days=set?.size===n&&n?' ('+dayList([...set].sort())+')':'';
+    return typing?`<input class="ae" type="number" min="0" max="${last}" step="1" inputmode="numeric" data-sid="${esc(sid)}" data-k="${k}" value="${n}" style="width:80px"><br><small class="noprint">${days}</small>`:n+days};
+  const split=(sid,days,group)=>[wdays(group?AM_DAYS[group]||[]:days.map(d=>new Date(d+'T12:00:00').getDay())),field(sid,'am')];
+  const gone=sid=>field(sid,'duty');
+  const HEAD=['أيام الصباحي','غياب صباحي','النوبتجيات بالجدول','غياب النوبتجيات'],NONE='<span class="warn">مفيش جدول</span>';
   const nights=d=>(d?.duties||[]).filter(x=>x.type==='mid'||x.type==='overnight').sort((a,b)=>a.date.localeCompare(b.date)).map(x=>+x.date.slice(8)+' ('+(x.type==='mid'?'ميد':'مبيت')+')').join('، ')||'—';
   let head,rows;
   if(kind==='intern'){
@@ -2248,18 +2270,38 @@ async function fpReport(kind='intern',month=thisMonth()){
     head=['الاسم','رقم البصمة','الروتيشن',...HEAD];
     rows=activeOnly().filter(x=>(!x.start||x.start<=dates[last-1])&&(!x.end||x.end>=dates[0])).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>{
       const d=duty[x.id],rots=(x.rotations||[]).filter(r=>r.start&&r.end&&r.start<=dates[last-1]&&r.end>=dates[0]).map(r=>r.name).join(' ثم ');
-      const am=d?dates.filter(t=>(AM_DAYS[d.group]||[]).includes(new Date(t+'T12:00:00').getDay())&&(!x.start||t>=x.start)&&(!x.end||t<=x.end)):[];
-      return[esc(x.name),esc(x.fp),esc(rots||'—'),...(d?split(x.id,am):[NONE,'—']),d?nights(d):NONE,gone(x.id)]});
+      who[x.id]=x.name;
+      return[esc(x.name),esc(x.fp),esc(rots||'—'),...(d?split(x.id,[],d.group):[NONE,'—']),d?nights(d):NONE,gone(x.id)]});
   }else{
     const[F,D]=await Promise.all([all(db.collection('fellows')),all(db.collection('fellowDuties').where('month','==',month))]);
     const duty={};for(const d of D)duty[d.sid]=d;
     head=['الاسم','رقم البصمة','القسم',...HEAD];
     rows=F.filter(x=>(!x.start||x.start<=dates[last-1])&&(!x.end||x.end>=dates[0])).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar')).map(x=>{
       const d=duty[x.id];
+      who[x.id]=x.name;
       return[esc(x.name),esc(x.fp),esc(x.dept),...(d?split(x.id,(d.duties||[]).filter(v=>v.type==='day').map(v=>v.date).sort()):[NONE,'—']),d?nights(d):NONE,gone(x.id)]});
   }
+  async function saveTyped(){
+    const changes={};
+    for(const i of document.querySelectorAll('.ae')){
+      const sid=i.dataset.sid,k=i.dataset.k,v=digits(i.value).trim(),n=v===''?0:+v;
+      if(!Number.isInteger(n)||n<0||n>last)return alert(who[sid]+': اكتب عدد أيام من 0 لـ'+last+'.');
+      if(n!==num(sid,k))(changes[sid]=changes[sid]||{})[k]=n}
+    const ids=Object.keys(changes);
+    if(!ids.length)return alert('مفيش تعديل جديد.');
+    if(!confirm('حفظ تعديل غياب '+ids.length+' طبيب؟'))return;
+    const me=(await one('staff',auth.currentUser.uid).catch(()=>null))?.name||'مسئول البصمة';
+    for(const sid of ids){
+      const c=changes[sid],b=db.batch(),text=['am','duty'].filter(k=>k in c).map(k=>'غياب '+(k==='am'?'صباحي':'نبطشيات')+': من '+num(sid,k)+' إلى '+c[k]);
+      b.set(db.collection(coll).doc(sid+'_m_'+month),{sid,month,monthly:true,am:c.am??num(sid,'am'),duty:c.duty??num(sid,'duty')});
+      // the admin's notice goes in the same batch, so an edit is never saved without it
+      b.set(db.collection('absEdits').doc(Date.now()+'_'+sid),{at:firebase.firestore.FieldValue.serverTimestamp(),by:auth.currentUser.uid,who:me,sid,name:who[sid],group:kind,month,detail:text.join(' · '),seen:false});
+      await b.commit();
+    }
+    DIRTY=false;alert('تم الحفظ ✓');await fpReport(kind,month);
+  }
   if(!$('app'))return;
-  page('fel',()=>card('تقارير الحضور',`<div class="row noprint"><label>التقرير<select id="fk">${opts([['intern','أطباء الامتياز'],['fellow','أطباء الزمالة']],kind)}</select></label><label>الشهر<input type="month" id="fmo" value="${month}"></label><label>بحث بالاسم أو البصمة<input id="fs"></label></div><p><b>${kind==='intern'?'أطباء الامتياز':'أطباء الزمالة'} · شهر ${month} · العدد: ${rows.length}</b></p><div id="ftbl">`+table(head,rows)+'</div>'+exportBar()));
+  page('fel',()=>card('تقارير الحضور',`<div class="row noprint"><label>التقرير<select id="fk">${opts([['intern','أطباء الامتياز'],['fellow','أطباء الزمالة']],kind)}</select></label><label>الشهر<input type="month" id="fmo" value="${month}"></label><label>بحث بالاسم أو البصمة<input id="fs"></label></div>`+(typing?`<p class="noprint">اكتب عدد أيام الغياب في الخانة، وبعدها دوس حفظ.</p><div class="row noprint">${btn('💾 حفظ الغياب',saveTyped,'p')}</div>`:'')+`<p><b>${kind==='intern'?'أطباء الامتياز':'أطباء الزمالة'} · شهر ${month} · العدد: ${rows.length}</b></p><div id="ftbl">`+table(head,rows)+'</div>'+exportBar()));
   $('fk').onchange=$('fmo').onchange=()=>{if($('fmo').value)fpReport($('fk').value,$('fmo').value)};
   $('fs').oninput=()=>{const q=digits($('fs').value);document.querySelectorAll('#ftbl tbody tr').forEach(tr=>tr.style.display=!q||tr.textContent.includes(q)?'':'none')};
 }
