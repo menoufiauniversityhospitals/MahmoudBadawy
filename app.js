@@ -193,7 +193,7 @@ auth.onAuthStateChanged(async user=>{
     await ensureAdmin(user.uid);
     if(isAdminUid(user.uid))return await adminStart();
     const st=await one('staff',user.uid).catch(()=>null);
-    if(st){if(st.rots){ROLE='coord';return await coordStart(st)}ROLE='staff';PERMS=st.perms||{};return await(internStaff()?adminStart():PERMS.fel?fellowStaffStart():loginView('الحساب ملوش أي صلاحية. كلم الأدمن.'))}
+    if(st){if(st.rots){if(st.must!==false)return passwordView(user,'staff');ROLE='coord';return await coordStart(st)}ROLE='staff';PERMS=st.perms||{};return await(internStaff()?adminStart():PERMS.fel?fellowStaffStart():loginView('الحساب ملوش أي صلاحية. كلم الأدمن.'))}
     const l=await one('logins',user.uid);
     if(!l){await auth.signOut();return loginView('الحساب غير مفعل. كلم الأدمن.')}
     if(l.suspended){await auth.signOut();return loginView('الحساب موقوف. كلم الأدمن.')}
@@ -201,11 +201,11 @@ auth.onAuthStateChanged(async user=>{
     if(isFellow(l.sid))await fellowStart(l.sid);else await studentStart(l.sid);
   }catch(x){console.error(x);loginView('تعذر تحميل البيانات: '+(x.code||x.message))}
 });
-function passwordView(user){
+function passwordView(user,where='logins'){
   acts={};
   $('app').innerHTML=`<header><b>غير كلمة السر</b></header><div class="c" style="max-width:360px;margin:30px auto">
   <label>كلمة سر جديدة (6 على الأقل)<input id="n1" type="password"></label><label>اكتبها تاني<input id="n2" type="password"></label>
-  ${btn('حفظ',async()=>{if($('n1').value.length<6||$('n1').value!==$('n2').value)return alert('راجع كلمة السر.');await user.updatePassword($('n1').value);await db.collection('logins').doc(user.uid).update({must:false});location.reload()},'p')}</div>`;
+  ${btn('حفظ',async()=>{if($('n1').value.length<6||$('n1').value!==$('n2').value)return alert('راجع كلمة السر.');await user.updatePassword($('n1').value);await db.collection(where).doc(user.uid).update({must:false});location.reload()},'p')}</div>`;
 }
 
 /* ---------- shared ---------- */
@@ -561,7 +561,7 @@ function home(){
   track('home',home);
   page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طبيب جديد',()=>edit(null),'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}${ROLE==='admin'?btn('🔒 تأمين كلمات السر',securePasswords)+btn('تحميل كشف كلمات السر',exportPws):''}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['أطباء الامتياز الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش أطباء لسه. دوس "＋ تسجيل طبيب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
-  $('m').insertAdjacentHTML('beforeend',card('أطباء الامتياز حسب نوع الجامعة (النشطين)','<div class="row">'+UCATS.map(([k,l])=>btn(l+': '+activeOnly().filter(x=>catOf(x.uni)===k).length,()=>students(undefined,{ct:k}))).join('')+'</div>'+(ROLE==='admin'?'<div class="row noprint">'+btn('⚙️ تصنيف الجامعات',uniCatsPage,'p')+btn('🔄 تحديث قوايم المنسقين',refreshRoster,'p')+'</div>':'')));
+  $('m').insertAdjacentHTML('beforeend',card('أطباء الامتياز حسب نوع الجامعة (النشطين)','<div class="row">'+UCATS.map(([k,l])=>btn(l+': '+activeOnly().filter(x=>catOf(x.uni)===k).length,()=>students(undefined,{ct:k}))).join('')+'</div>'+(ROLE==='admin'?'<div class="row noprint">'+btn('⚙️ تصنيف الجامعات',uniCatsPage,'p')+btn('🏥 أقسام المستشفى',deptsPage,'p')+btn('🔄 تحديث قوايم المنسقين',refreshRoster,'p')+'</div>':'')));
   homeExtra();
 }
 function dutiesPage(){
@@ -1907,7 +1907,7 @@ async function usersPage(){
       if(badPw(pw))return;
       if(!rots.length)return alert('اختار روتيشن واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
-      await newStaffLogin(name,{rots,pass:$('cpass').checked},pw);await syncRoster(true);alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
+      await newStaffLogin(name,{rots,pass:$('cpass').checked,must:true},pw);await syncRoster(true);alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
       const name=digits($('un').value),pw=$('up').value,perms=readPerms('new'),full=$('ufull').checked;
       if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
       if(badPw(pw))return;
@@ -1915,9 +1915,9 @@ async function usersPage(){
       if(!full&&!Object.keys(perms).length)return alert('اختار صلاحية لقسم واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
       await newStaffLogin(name,full?{full:true}:{perms},pw);alert('اتعمل المستخدم ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)
-    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':' · مشاهدة بس'):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).set({name:u.name,rots:u.rots,pass:!u.pass});await usersPage()}):'')+(u.full||u.rots?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
+    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':' · مشاهدة بس'):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).update({pass:!u.pass});await usersPage()}):'')+(u.full||u.rots?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
         const pw=prompt('كلمة السر الجديدة لـ '+u.name+':');if(pw===null||badPw(pw))return;
-        await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots,pass:!!u.pass}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
+        await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots,pass:!!u.pass,must:true}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
       +btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')])))+'<div id="pedit"></div>');
 }
 async function fellowStaffStart(){
@@ -1932,6 +1932,22 @@ async function showPassed(s){
   if(!at||at!==$('m'))return;
   const state=r=>done.has(passId(s.id,r.start))?'<b>✔ اجتاز</b>':!r.end||r.end>=today()?'لسه مخلصش':'<span class="warn">✘ متسجلش اجتياز</span>';
   at.insertAdjacentHTML('beforeend',card('اجتياز الروتيشنات',table(['الروتيشن','من','إلى','الاجتياز'],(s.rotations||[]).filter(r=>r.start).map(r=>[esc(r.name),dmy(r.start),dmy(r.end),state(r)]))));
+}
+
+// added departments can be removed; the official ones are fixed. One still used by interns is moved to another first.
+async function deptsPage(){
+  track('depts',deptsPage);
+  const used=n=>S.filter(x=>(x.rotations||[]).some(r=>r.name===n));
+  const extra=[...new Set([...(L.rots||[]),...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))])].filter(n=>n&&!ROTS.includes(n));
+  const del=(n,i)=>async()=>{
+    const who=used(n),to=who.length?$('mv'+i).value:'';
+    if(who.length&&!to)return alert('القسم ده عليه '+who.length+' طبيب. اختار القسم اللي يتنقلوا له الأول.');
+    if(!confirm(who.length?'هيتغير اسم القسم من "'+n+'" إلى "'+to+'" عند '+who.length+' طبيب، ويتشال من القايمة. تكمل؟':'حذف قسم "'+n+'" من القايمة؟'))return;
+    for(const x of who){const c={...x,rotations:x.rotations.map(r=>r.name===n?{...r,name:to}:r)};await saveStudent(c);x.rotations=c.rotations}
+    L.rots=L.rots.filter(v=>v!==n);await saveLists();
+    if(!n.includes('/'))await db.collection('roster').doc(n).delete().catch(e=>console.error(e));
+    RCACHE=null;alert('تم ✓');await deptsPage()};
+  page('home',()=>card('أقسام المستشفى',extra.length?'<p>دي الأقسام المضافة على القايمة الأساسية.</p>'+table(['القسم','عدد الأطباء','نقلهم إلى',''],extra.map((n,i)=>[esc(n),used(n).length,used(n).length?`<select id="mv${i}">${opts([['','اختار'],...ROTS],'')}</select>`:'—',btn('حذف',del(n,i),'d')])):'<p>مفيش أقسام مضافة.</p>'));
 }
 
 async function uniCatsPage(){
