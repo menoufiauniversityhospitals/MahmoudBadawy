@@ -496,8 +496,8 @@ async function adminStart(){
   const dl=dupList();if(ROLE==='admin'&&dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
 const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
-const TABS=()=>PERMS.fp&&ROLE==='staff'?[['abs','رفع البصمة',fpPage],['fel','تقارير الحضور',()=>fpReport()]]:ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'?PERMS.st:PERMS[k]));
-const page=(tab,html)=>{CURTAB=tab;queueRoster();shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=(canEdit(tab==='home'?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
+const TABS=()=>PERMS.fp&&ROLE==='staff'?[['abs','رفع البصمة',fpPage],['fel','تقارير الحضور',()=>fpReport()],['rep','تقارير الأطباء',()=>fpInterns()]]:ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'?PERMS.st:PERMS[k]));
+const page=(tab,html)=>{CURTAB=tab;queueRoster();shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=(PERMS.fp&&ROLE==='staff'||canEdit(tab==='home'?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
 // pending self-registrations: "تسجيل الطبيب" opens the student form pre-filled (you add fingerprint, system and dates); saving it removes the request
@@ -2242,6 +2242,17 @@ async function fpPage(){
   track('fpup',fpPage);
   page('abs',()=>card('رفع تقرير البصمة','<p>ارفع تقرير البصمة (ملف Excel) والبرنامج يحسب غياب أطباء الامتياز والزمالة من جدول كل واحد. راجع النتيجة قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls"><div id="fpbox"></div>'));
   $('fpf').onchange=e=>{const f=e.target.files[0];if(!f)return;if(!/\.xlsx?$/i.test(f.name))return alert('ارفع ملف Excel بس (xlsx أو xls).');fpStart(f)};
+}
+// the fingerprint officer's list of interns by status: names, fingerprint numbers and training dates
+async function fpInterns(st='active'){
+  track('fpint',()=>fpInterns(st));
+  S=await all(db.collection('students'));
+  const list=S.filter(x=>st==='all'||stOf(x)===st).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar'));
+  const label=st==='all'?'كل الأطباء':STATUS.find(x=>x[0]===st)[1];
+  page('rep',()=>card('تقارير الأطباء',`<div class="row noprint"><label>الحالة<select id="fst">${opts([['active','النشطين'],['dropped','المنقطعين'],['evacuated','الإخلاءات'],['seconded','المنتدبين'],['all','الكل']],st)}</select></label><label>بحث بالاسم أو البصمة<input id="fq2"></label></div><p><b>${label} · العدد: ${list.length}</b></p><div id="fitbl">`
+    +table(['الاسم','رقم البصمة','الحالة','بداية التدريب','نهاية التدريب'],list.map(x=>[esc(x.name),esc(x.fp),stName(x),dmy(x.start),dmy(x.end)]))+'</div>'+exportBar()));
+  $('fst').onchange=()=>fpInterns($('fst').value);
+  $('fq2').oninput=()=>{const q=digits($('fq2').value);document.querySelectorAll('#fitbl tbody tr').forEach(tr=>tr.style.display=!q||tr.textContent.includes(q)?'':'none')};
 }
 let ABSN=0;   // officer edits the admin has not looked at yet
 async function fpReport(kind='intern',month=thisMonth()){
