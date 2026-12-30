@@ -308,12 +308,28 @@ async function coordinatorsPage(){
       await db.collection('meta').doc('coordinators').set({list});DIRTY=false;await loadCoords();alert('تم الحفظ ✓')},'p')}${btn('رجوع للرئيسية',home)}</div>`));
 }
 /* ---------- student ---------- */
-function mailGate(s,sid){
+// whoever has basic data missing fills it in before using the app; only the empty fields are asked
+const idOk=v=>/^\d{14}$/.test(v)||/^[A-Z]\d{6,10}$/i.test(v);   // Egyptian national ID, or a passport for foreigners
+const phoneOk=v=>/^\+?\d{10,14}$/.test(v);
+function dataGate(need,save,skip){
   acts={};
-  $('app').innerHTML=`<header><b>سجّل الإيميل بتاعك</b></header><div class="c" style="max-width:360px;margin:30px auto"><p>لازم تسجّل إيميلك الأول عشان تكمل.</p><label>الإيميل<input id="ml" type="email" inputmode="email" dir="ltr" maxlength="100" autocomplete="email"></label>
-  ${btn('حفظ',async()=>{const ml=$('ml').value.trim().toLowerCase();if(!isMail(ml))return alert('اكتب إيميل صحيح.');
-    await db.collection('students').doc(sid).update({phone:s.phone||'',extraPhones:s.extraPhones||[],address:s.address||'',mail:ml});await studentStart(sid)},'p')}${btn('خروج',()=>auth.signOut())}</div>`;
+  const ALL={phone:['رقم الموبايل','<input id="g_phone" type="tel" inputmode="tel" maxlength="15">'],
+    mail:['الإيميل','<input id="g_mail" type="email" inputmode="email" dir="ltr" maxlength="100" autocomplete="email">'],
+    nid:['الرقم القومي (14 رقم) أو رقم الباسبور للأجانب','<input id="g_nid" dir="ltr" maxlength="14">'],
+    fno:['رقم الزمالة','<input id="g_fno" maxlength="30">'],
+    address:['العنوان','<textarea id="g_address" maxlength="300"></textarea>'],
+    uni:['الجامعة',()=>'<select id="g_uni">'+opts([['','— اختار —'],...new Set(L?.unis?.length?L.unis:UNIS)],'')+'</select>'],
+    uniName:['اسم جامعة البكالوريوس','<input id="g_uniName" maxlength="100">']};
+  $('app').innerHTML=`<header><b>كمّل بياناتك</b></header><div class="c" style="max-width:420px;margin:30px auto"><p>لازم تسجّل البيانات الناقصة دي عشان تكمل. راجعها كويس قبل الحفظ.</p>`
+    +need.map(k=>`<label>${ALL[k][0]}${typeof ALL[k][1]==='function'?ALL[k][1]():ALL[k][1]}</label>`).join('')
+    +`${btn('حفظ',async()=>{const d={};
+      for(const k of need){d[k]=k==='uniName'||k==='address'?$('g_'+k).value.trim():digits($('g_'+k).value).trim();if(!d[k])return alert('املا خانة: '+ALL[k][0])}
+      if(d.phone){d.phone=d.phone.replace(/[\s-]/g,'');if(!phoneOk(d.phone))return alert('راجع رقم الموبايل.')}
+      if(d.mail){d.mail=d.mail.toLowerCase();if(!isMail(d.mail))return alert('اكتب إيميل صحيح.')}
+      if(d.nid&&!idOk(d.nid))return alert('الرقم القومي لازم يكون 14 رقم.');
+      try{await save(d)}catch(x){console.error(x);alert('البيانات متحفظتش، بلّغ مسئول أطباء الامتياز.');await skip()}},'p')}${btn('خروج',()=>auth.signOut())}</div>`;
 }
+const internMissing=s=>[!s.phone&&'phone',!isMail(s.mail)&&'mail',!s.nid&&'nid',!String(s.address||'').trim()&&'address',!s.uni&&'uni',s.uni&&catOf(s.uni)==='out'&&!s.uniName&&'uniName'].filter(Boolean);
 /* ---------- push notifications (OneSignal) ---------- */
 const OS_APP='e58e8e6f-6161-4373-89d0-4de7251c42a7';
 let osP=null;
@@ -345,11 +361,18 @@ function pushInit(sid){
     }catch(x){console.error('push',x)}
   });
 }
-async function studentStart(sid){
+async function studentStart(sid,skip){
   pushInit(sid);
   const s=await one('students',sid);
   if(!s)return loginView('لا توجد بيانات لهذا الحساب.');
-  if(!isMail(s.mail))return mailGate(s,sid);   // every student must have an e-mail before using the app
+  if(!skip){
+    L=await one('meta','lists').catch(()=>null)||L;UMAP=(await one('meta','unicats').catch(()=>null))?.list||UMAP;
+    const need=internMissing(s);
+    if(need.length)return dataGate(need,async d=>{
+      await db.collection('students').doc(sid).update({phone:s.phone||'',extraPhones:s.extraPhones||[],address:s.address||'',mail:s.mail||'',...d});
+      await studentStart(sid);
+    },()=>studentStart(sid,true));
+  }
   let warned=false;
   const go=async tab=>{
     track('tab:'+tab,()=>go(tab));
@@ -866,12 +889,12 @@ async function edit(student,pre,regId){
   const read=()=>{F.forEach(([k,,t])=>s[k]=t==='number'?+$('f_'+k).value:t==='date'?$('f_'+k).value:t==='email'?$('f_'+k).value.trim().toLowerCase():digits($('f_'+k).value));s.extraPhones=s.extra.split(/[-،,\s]+/).filter(Boolean);delete s.extra;s.uni=$('f_uni').value;s.nid=digits($('f_nid').value);s.uniName=$('f_uniName').value.trim();s.system=$('f_sys').value;s.year=+$('f_year').value;s.months=+$('f_dur').value||12;s.status=$('f_status').value;s.evacuated=s.status==='evacuated';
     s.rotations=s.rotations.map((r,i)=>({name:$('rn'+i).value,start:$('rs'+i).value,end:$('re'+i).value}));
     document.querySelectorAll('.ma').forEach(i=>{const m=i.dataset.m;(mab[m]=mab[m]||{})[i.dataset.k]=i.value});readPays()};
+  const openTwin=async x=>{if(!openedId)NAV.pop();await edit(x)};
   const save=async()=>{
     read();if(payConflict)return;if(!s.name)return alert('اكتب الاسم.');
     if(s.mail&&!isMail(s.mail))return alert('الإيميل مكتوب بشكل غلط. صححه أو سيبه فاضي.');
-    if(s.fp&&S.some(x=>x.id!==s.id&&x.fp===s.fp))return alert('رقم البصمة متكرر.');
-    if(s.nid){const twin=S.find(x=>x.id!==s.id&&x.nid===s.nid);if(twin)return alert('الرقم القومي متسجل عند '+twin.name+'.');
-      if(!/^\d{14}$/.test(s.nid)&&!confirm('الرقم القومي المفروض 14 رقم. تحفظه كده؟'))return}
+    if(s.nid&&!/^\d{14}$/.test(s.nid)&&!confirm('الرقم القومي المفروض 14 رقم. تحفظه كده؟'))return;
+    if(await twinStop(findTwin(S,s,student?S.find(x=>x.id===s.id):null),openTwin))return;
     for(const[m,p] of Object.entries(s.pays||{})){const d=dupReceipt(p.receipt,{sid:s.id,pays:s.pays,month:m,allowPart:true});if(d)return alert('رقم الوصل '+p.receipt+' (شهر '+m+') متسجل قبل كده عند '+d+'. مينفعش يتكرر، عدلي أو احذفي الإيصال.')}
     if(await stale())return;
     await syncSuspend(s);
@@ -952,6 +975,7 @@ async function edit(student,pre,regId){
       if(!student&&s.start)generate(s,firstRot);draw()}});
     $('ak').onchange=orderPick;
     $('f_uni').onchange=()=>{const out=catOf($('f_uni').value)==='out';$('w_uniName').style.display=out?'':'none';$('l_uni').textContent=out?'الدولة':'الجامعة'};
+    if(!student)for(const k of['name','nid','fp','phone']){const el=$('f_'+k);if(el)el.onchange=async()=>{read();const t=findTwin(S,s,null);if(t)await twinStop(t,openTwin)}}
     if(student)showPassed(s);
     if(student){$('dutym').onchange=e=>{if(!e.target.value)return;dmon=e.target.value;loadDuty(dmon)};loadDuty(dmon)}
   };
@@ -992,12 +1016,18 @@ function requests(){
     const f=+S.find(x=>x.id===r.sid)?.fee||0,d={month:st,n};if(f)d.amount=f*n;await db.collection('requests').doc(r.id).update(d);Object.assign(r,d);requests()};
   page('req',()=>card('إيصالات محتاجة تأكيد',table(['الطبيب','الشهر','الوصل','التاريخ','المبلغ','القرار'],R.map(r=>{const s=S.find(x=>x.id===r.sid);return[esc(s?.name||r.name),esc(monthLabel(r)),esc(r.receipt)+(dupReceipt(r.receipt,{reqId:r.id})?' <span class="warn">(رقم مكرر: '+esc(dupReceipt(r.receipt,{reqId:r.id}))+')</span>':''),dmy(r.date),money(r.amount)+(s?.fee&&s.fee*(r.n||1)!==r.amount?' <span class="warn">(المطلوب '+money(s.fee*(r.n||1))+')</span>':''),btn('تعديل المدة',()=>editReq(r))+' '+btn('تأكيد',()=>done(r,true),'p')+' '+btn('رفض',()=>done(r,false),'d')]}))));
 }
+// a saved monthly total replaces the dated days in letters and reports, so a manual add or cancel has to move it too
+async function bumpMonth(sid,date,kind,d){
+  const month=date.slice(0,7),ref=db.collection('absences').doc(sid+'_m_'+month),g=await ref.get();if(!g.exists)return;
+  const x=g.data(),k=kind==='duty'?'duty':'am';
+  await ref.set({sid,month,monthly:true,am:+x.am||0,duty:+x.duty||0,[k]:Math.max(0,(+x[k]||0)+d)});
+}
 async function absences(month=thisMonth()){
   track('abs',()=>absences(month));
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
-  page('abs',()=>card('تسجيل غياب',`<div class="row"><label>بحث بالاسم أو البصمة<input id="asq" placeholder="اسم أو بصمة"></label><label>الطبيب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;await db.collection('absences').doc(s.id+'_'+date+'_'+kind).set({sid:s.id,date,kind});absNow();await absences(date.slice(0,7))},'p')}</div>`)
+  page('abs',()=>card('تسجيل غياب',`<div class="row"><label>بحث بالاسم أو البصمة<input id="asq" placeholder="اسم أو بصمة"></label><label>الطبيب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;const ref=db.collection('absences').doc(s.id+'_'+date+'_'+kind),had=(await ref.get()).exists;await ref.set({sid:s.id,date,kind});if(!had)await bumpMonth(s.id,date,kind,1);absNow();await absences(date.slice(0,7))},'p')}</div>`)
   +card('حساب الغياب من تقرير البصمة (Excel)','<p>ارفعي تقرير البصمة (xlsx أو xls أو csv) والبرنامج يحسب الغياب الصباحي والنبطشيات من جدول كل طبيب. هتشوفي النتيجة وتراجعيها قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls,.csv"><div id="fpbox"></div>')
-  +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label><label class="noprint">بحث بالاسم أو رقم البصمة<input id="aq" placeholder="اسم أو بصمة"></label><div id="abtbl">`+table(['الطبيب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await absences(month)},'d')]))+'</div>'+exportBar()));
+  +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label><label class="noprint">بحث بالاسم أو رقم البصمة<input id="aq" placeholder="اسم أو بصمة"></label><div id="abtbl">`+table(['الطبيب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await bumpMonth(x.sid,x.date,x.kind,-1);await absences(month)},'d')]))+'</div>'+exportBar()));
   $('mo').onchange=e=>absences(e.target.value);
   // search by name or fingerprint: filters the absence report rows, and the student list in the register form
   const keys=a.map(x=>{const s=S.find(s=>s.id===x.sid);return((s?.name||'')+' '+(s?.fp||'')).toLowerCase()});
@@ -1803,14 +1833,32 @@ const fEnd=(start,n)=>start&&n>0?endOf(start,n):'';
 const byDate=(a,b)=>a.date.localeCompare(b.date);
 const absTotals=a=>'<p><b>الإجمالي: صباحي '+a.filter(x=>x.kind!=='duty').length+' · نبطشيات '+a.filter(x=>x.kind==='duty').length+'</b></p>';
 
+/* ---------- nobody is registered twice ---------- */
+const nameKey=v=>normAr(v).replace(/\s+/g,'').toLowerCase();
+// returns the record that is already registered as the same person, and what matched
+function findTwin(list,me,old){
+  const others=list.filter(x=>x.id!==me.id);
+  for(const[k,l] of[['nid','الرقم القومي'],['fno','رقم الزمالة'],['fp','رقم البصمة']]){const x=me[k]&&others.find(x=>x[k]===me[k]);if(x)return{x,why:l,hard:true}}
+  // names and mobiles are compared only for a new record or a changed value, so old entries stay editable
+  if(me.name&&(!old||nameKey(old.name)!==nameKey(me.name))){const x=others.find(x=>nameKey(x.name)===nameKey(me.name));if(x)return{x,why:'الاسم',hard:!(me.nid&&x.nid&&me.nid!==x.nid)}}
+  if(me.phone&&(!old||old.phone!==me.phone)){const x=others.find(x=>[x.phone,...(x.extraPhones||[])].includes(me.phone));if(x)return{x,why:'الموبايل',hard:false}}
+  return null;
+}
+// true = stop here (the existing page was opened, or the entry may not be saved)
+async function twinStop(t,open){
+  if(!t)return false;
+  if(confirm('⚠️ الطبيب ده متسجل قبل كده\n'+t.x.name+'\nنفس '+t.why+'.\n\nموافق = افتح صفحته')){DIRTY=false;await open(t.x);return true}
+  if(t.hard){alert('مينفعش يتسجل مرتين.');return true}
+  return !confirm('لو ده طبيب تاني فعلًا، تحفظه؟');
+}
 async function fellowsPage(){
   track('fel',fellowsPage);
   const F=(await all(db.collection('fellows'))).sort((a,b)=>(a.dept||'').localeCompare(b.dept||'','ar')||(a.name||'').localeCompare(b.name||'','ar'));
   const depts=[...new Set(F.map(f=>f.dept).filter(Boolean))];
-  page('fel',()=>card('متدربي الزمالة المصرية',`<div class="row noprint">${btn('＋ متدرب زمالة جديد',()=>fellowEdit(null),'p')}<input id="fq" placeholder="اسم أو بصمة أو موبايل"><select id="fdp">${opts([['','كل الأقسام'],...depts],'')}</select></div><div id="flst"></div>`));
+  page('fel',()=>card('متدربي الزمالة المصرية',`<div class="row noprint">${btn('＋ متدرب زمالة جديد',()=>fellowEdit(null),'p')}<input id="fq" placeholder="اسم أو بصمة أو موبايل أو رقم زمالة"><select id="fdp">${opts([['','كل الأقسام'],...depts],'')}</select></div><div id="flst"></div>`));
   const show=()=>{const q=digits($('fq').value),d=$('fdp').value;
-    const l=F.filter(f=>(!d||f.dept===d)&&(!q||(f.name+' '+f.fp+' '+f.phone).includes(q)));
-    $('flst').innerHTML='<p>العدد: '+l.length+'</p>'+table(['الاسم','البصمة','القسم','المدرب','البداية','النهاية',''],l.map(f=>[esc(f.name)+(f.suspended?' <span class="warn">(موقوف)</span>':''),esc(f.fp),esc(f.dept),esc(f.trainer),dmy(f.start),dmy(f.end),btn('فتح',()=>fellowEdit(f.id))]))};
+    const l=F.filter(f=>(!d||f.dept===d)&&(!q||(f.name+' '+f.fp+' '+f.phone+' '+(f.fno||'')+' '+(f.nid||'')).includes(q)));
+    $('flst').innerHTML='<p>العدد: '+l.length+'</p>'+table(['الاسم','رقم الزمالة','البصمة','القسم','المدرب','البداية','النهاية',''],l.map(f=>[esc(f.name)+(f.suspended?' <span class="warn">(موقوف)</span>':''),esc(f.fno||''),esc(f.fp),esc(f.dept),esc(f.trainer),dmy(f.start),dmy(f.end),btn('فتح',()=>fellowEdit(f.id))]))};
   $('fq').oninput=show;$('fdp').onchange=show;show();
 }
 
@@ -1828,18 +1876,21 @@ async function makeFellowAccount(f){
 }
 
 async function fellowEdit(id){
-  const f=(id&&await one('fellows',id))||{id:'f_'+Date.now(),name:'',fp:'',phone:'',dept:'',trainer:'',start:'',months:12,end:'',suspended:false};
+  const f=(id&&await one('fellows',id))||{id:'f_'+Date.now(),name:'',fno:'',nid:'',fp:'',phone:'',dept:'',trainer:'',start:'',months:12,end:'',suspended:false};
   const isNew=!id,redo=()=>fellowEdit(f.id);
   track('editf:'+f.id,isNew?()=>fellowEdit(null):redo);
   let notes='',abs=[];
   if(!isNew){notes=(await one('fellowNotes',f.id))?.text||'';abs=await all(db.collection('fellowAbsences').where('sid','==',f.id))}
-  const read=()=>{f.name=$('e_name').value.trim();f.fp=digits($('e_fp').value);f.phone=digits($('e_phone').value);f.dept=$('e_dept').value.trim();f.trainer=$('e_trainer').value.trim();f.start=$('e_start').value;f.months=+$('e_months').value||0;f.end=fEnd(f.start,f.months)};
+  const before=isNew?null:{name:f.name,phone:f.phone};
+  const read=()=>{f.fno=digits($('e_fno').value);f.nid=digits($('e_nid').value);f.name=$('e_name').value.trim();f.fp=digits($('e_fp').value);f.phone=digits($('e_phone').value);f.dept=$('e_dept').value.trim();f.trainer=$('e_trainer').value.trim();f.start=$('e_start').value;f.months=+$('e_months').value||0;f.end=fEnd(f.start,f.months)};
+  const checkTwin=async()=>twinStop(findTwin(await all(db.collection('fellows')),f,before),async x=>{if(isNew)NAV.pop();await fellowEdit(x.id)});
   const save=async()=>{
     read();
     if(!f.name)return alert('اكتب الاسم.');
     if(!f.dept)return alert('اكتب القسم.');
     if(!Number.isInteger(f.months)||f.months<1||f.months>60)return alert('المدة بالشهور من 1 إلى 60.');
-    if(f.fp){const dup=(await all(db.collection('fellows').where('fp','==',f.fp))).some(x=>x.id!==f.id);if(dup)return alert('رقم البصمة متكرر في الزمالة.')}
+    if(f.nid&&!/^\d{14}$/.test(f.nid)&&!confirm('الرقم القومي المفروض 14 رقم. تحفظه كده؟'))return;
+    if(await checkTwin())return;
     const{id:fid,...d}=f;
     await db.collection('fellows').doc(fid).set(d);
     audit(isNew?'إضافة متدرب زمالة':'تعديل متدرب زمالة',f,f.dept);
@@ -1862,7 +1913,7 @@ async function fellowEdit(id){
   };
   const account=async()=>{const r=await makeFellowAccount(f);if(r){alert('ابعت البيانات دي للمتدرب:\n'+r);await redo()}};
   const inp=(k,l,v,x='')=>`<label>${l}<input id="e_${k}" value="${esc(v)}" ${x}></label>`;
-  page('fel',()=>card(esc(f.name||'متدرب زمالة جديد'),`<div class="row fgrid">${inp('name','الاسم',f.name)}${inp('fp','رقم البصمة',f.fp)}${inp('phone','الموبايل',f.phone,'type="tel"')}
+  page('fel',()=>card(esc(f.name||'متدرب زمالة جديد'),`<div class="row fgrid">${inp('name','الاسم',f.name)}${inp('fno','رقم الزمالة',f.fno||'')}${inp('nid','الرقم القومي',f.nid||'','inputmode="numeric" maxlength="14"')}${inp('fp','رقم البصمة',f.fp)}${inp('phone','الموبايل',f.phone,'type="tel"')}
     ${inp('dept','القسم',f.dept,'list="depts"')}<datalist id="depts">${ROTS.map(n=>`<option value="${esc(n)}">`).join('')}</datalist>${inp('trainer','المدرب',f.trainer)}
     ${inp('start','بداية التدريب',f.start,'type="date"')}${inp('months','المدة (بالشهور)',f.months,'type="number" min="1" max="60"')}</div>
     <p>نهاية التدريب: ${dmy(f.end)||'بتتحسب بعد الحفظ'}</p>
@@ -1874,6 +1925,7 @@ async function fellowEdit(id){
       +absTotals(abs)+table(['التاريخ','النوع',''],abs.sort(byDate).map(x=>[dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('fellowAbsences').doc(x.id).delete();await redo()},'d')])))
     +card('ملاحظات (للأدمن بس)',`<textarea id="fn" rows="4" style="width:100%">${esc(notes)}</textarea>${btn('حفظ الملاحظات',async()=>{await db.collection('fellowNotes').doc(f.id).set({text:$('fn').value});DIRTY=false;alert('تم الحفظ ✓')},'p')}`)));
   $('m').classList.add('stp');
+  if(isNew)for(const k of['name','nid','fno','fp','phone'])$('e_'+k).onchange=async()=>{read();const t=findTwin(await all(db.collection('fellows')),f,null);if(t)await twinStop(t,async x=>{NAV.pop();await fellowEdit(x.id)})};
   if(!isNew){$('fm').onchange=()=>{if($('fm').value)fellowSchedule(f.id,$('fm').value)};await fellowSchedule(f.id,thisMonth())}
 }
 
@@ -1896,14 +1948,16 @@ async function fellowSchedule(sid,month){
 }
 
 /* ---------- fellow's own view (read only) ---------- */
-async function fellowStart(sid){
+async function fellowStart(sid,skip){
   const f=await one('fellows',sid);
   if(!f)return loginView('لا توجد بيانات لهذا الحساب.');
+  const need=skip?[]:['phone','nid','fno'].filter(k=>!f[k]);
+  if(need.length)return dataGate(need,async d=>{await db.collection('fellows').doc(sid).update(d);await fellowStart(sid)},()=>fellowStart(sid,true));
   const go=async tab=>{
     track('tab:'+tab,()=>go(tab));
     shell(f.name,[['home','بياناتي'],['duty','الجدول'],['abs','الغياب']].map(([k,l])=>[k,l,()=>go(k)]),tab);
     const m=$('m');
-    if(tab==='home')m.innerHTML=card('الزمالة المصرية',tableNS(['البيان','التفاصيل'],[['الاسم',f.name],['رقم البصمة',f.fp],['القسم',f.dept],['المدرب',f.trainer],['المدة',f.months+' شهر'],['بداية التدريب',dmy(f.start)],['نهاية التدريب',dmy(f.end)]].map(([a,b])=>[a,esc(b)])));
+    if(tab==='home')m.innerHTML=card('الزمالة المصرية',tableNS(['البيان','التفاصيل'],[['الاسم',f.name],['رقم الزمالة',f.fno||''],['الرقم القومي',f.nid||''],['رقم البصمة',f.fp],['القسم',f.dept],['المدرب',f.trainer],['المدة',f.months+' شهر'],['بداية التدريب',dmy(f.start)],['نهاية التدريب',dmy(f.end)]].map(([a,b])=>[a,esc(b)])));
     if(tab==='duty'){
       m.innerHTML=card('جدول التشغيل',`<label>الشهر<input type="month" id="vm" value="${thisMonth()}"></label><div id="vbox"></div>`);
       const load=async()=>{const mo=$('vm').value;if(!mo)return;const d=await one('fellowDuties',sid+'_'+mo);if($('vbox'))$('vbox').innerHTML=table(['التاريخ','النوع'],(d?.duties||[]).map(x=>[dmy(x.date),fdName(x.type)]))};
@@ -1933,7 +1987,19 @@ async function usersPage(){
   const selects=(pre,p)=>table(['القسم','الصلاحية'],SECTIONS.map(([k,l])=>[l,`<select id="${pre}_${k}">${opts(LEVELS,p[k]||'')}</select>`]));
   const readPerms=pre=>Object.fromEntries(SECTIONS.map(([k])=>[k,$(pre+'_'+k).value]).filter(x=>x[1]));
   const fill=p=>SECTIONS.forEach(([k])=>$('new_'+k).value=p[k]||'');
-  const editPerms=u=>{$('pedit').innerHTML=card('صلاحيات '+esc(u.name),selects('old',u.perms||{})+btn('حفظ الصلاحيات',async()=>{const perms=readPerms('old');await db.collection('staff').doc(u.id).set({name:u.name,perms});DIRTY=false;alert('تم الحفظ ✓\nبتشتغل لما يعمل تحديث للصفحة.');await usersPage()},'p'));$('pedit').scrollIntoView?.()};
+  // any user can be moved to any type, keeping the same name and password
+  const editPerms=u=>{
+    const type=u.full?'full':u.rots?'coord':u.fp?'fp':'perms',rl=[...new Set([...RN,...(u.rots||[])])];
+    $('pedit').innerHTML=card('صلاحيات '+esc(u.name),`<label>نوع الحساب<select id="et">${opts([['perms','صلاحيات أقسام'],['full','أدمن كامل (تحكم في كل شئ)'],['fp','مسئول البصمة'],['coord','منسق روتيشن']],type)}</select></label><div id="e_perms">${selects('old',u.perms||{})}</div><div id="e_coord"><div class="row">${rl.map((n,i)=>`<label><input type="checkbox" id="er${i}"${(u.rots||[]).includes(n)?' checked':''}> ${esc(n)}</label>`).join('')}</div><p><label><input type="checkbox" id="epass"${u.pass?' checked':''}> <b>يقدر يسجل اجتياز الروتيشن</b></label></p></div>`+btn('حفظ الصلاحيات',async()=>{
+      const t=$('et').value,perms=readPerms('old'),rots=rl.filter((n,i)=>$('er'+i).checked);let data;
+      if(t==='full'){if(type!=='full'&&!confirm('الأدمن الكامل يقدر يعمل أي حاجة، ويشوف الرسايل، ويضيف ويحذف مستخدمين. تكمل؟'))return;data={full:true}}
+      else if(t==='fp')data={fp:true,perms:{abs:'e',fel:'v'}};
+      else if(t==='coord'){if(!rots.length)return alert('اختار روتيشن واحد على الأقل.');data={rots,pass:$('epass').checked,must:!!u.rots&&u.must!==false}}
+      else{if(!Object.keys(perms).length)return alert('اختار صلاحية لقسم واحد على الأقل.');data={perms}}
+      if(u.id===auth.currentUser.uid&&t!=='full'&&!confirm('ده حسابك انت، هتفقد التحكم الكامل. تكمل؟'))return;
+      await db.collection('staff').doc(u.id).set({name:u.name,...data});if(t==='coord')await syncRoster(true);DIRTY=false;alert('تم الحفظ ✓\nبتشتغل لما يعمل تحديث للصفحة.');await usersPage()},'p'));
+    const show=()=>{$('e_perms').style.display=$('et').value==='perms'?'':'none';$('e_coord').style.display=$('et').value==='coord'?'':'none'};
+    $('et').onchange=show;show();$('pedit').scrollIntoView?.()};
   const RN=[...new Set([...ROTS,...S.flatMap(x=>(x.rotations||[]).map(r=>r.name))].filter(n=>n&&!n.includes('/')))];
   page('users',()=>card('منسق روتيشن جديد',`<p>المنسق يشوف أسماء أطباء روتيشنه وموبايلاتهم وبداية ونهاية الروتيشن بس.</p><div class="row"><label>اسم المستخدم<input id="cn"></label><label>كلمة السر<input id="cp"></label></div><div class="row">${RN.map((n,i)=>`<label><input type="checkbox" id="cr${i}"> ${esc(n)}</label>`).join('')}</div><p><label><input type="checkbox" id="cpass"> <b>يقدر يسجل اجتياز الروتيشن</b></label></p>${btn('إضافة المنسق',async()=>{
       const name=digits($('cn').value),pw=$('cp').value,rots=RN.filter((n,i)=>$('cr'+i).checked);
@@ -1954,7 +2020,7 @@ async function usersPage(){
       if(!full&&!Object.keys(perms).length)return alert('اختار صلاحية لقسم واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
       await newStaffLogin(name,full?{full:true}:{perms},pw);alert('اتعمل المستخدم ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)
-    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.fp?'<b>مسئول البصمة</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':' · مشاهدة بس'):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).update({pass:!u.pass});await usersPage()}):'')+(u.full||u.rots||u.fp?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
+    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.fp?'<b>مسئول البصمة</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':' · مشاهدة بس'):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).update({pass:!u.pass});await usersPage()}):'')+btn('تعديل الصلاحيات',()=>editPerms(u))+btn('تغيير كلمة السر',async()=>{
         const pw=prompt('كلمة السر الجديدة لـ '+u.name+':');if(pw===null||badPw(pw))return;
         await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots,pass:!!u.pass,must:true}:u.fp?{fp:true,perms:u.perms}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
       +btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')])))+'<div id="pedit"></div>');
