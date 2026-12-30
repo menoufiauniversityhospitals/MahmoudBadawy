@@ -193,7 +193,7 @@ auth.onAuthStateChanged(async user=>{
     await ensureAdmin(user.uid);
     if(isAdminUid(user.uid))return await adminStart();
     const st=await one('staff',user.uid).catch(()=>null);
-    if(st){if(st.rots){if(st.must!==false)return passwordView(user,'staff');ROLE='coord';return await coordStart(st)}ROLE='staff';PERMS=st.perms||{};return await(internStaff()?adminStart():PERMS.fel?fellowStaffStart():loginView('الحساب ملوش أي صلاحية. كلم الأدمن.'))}
+    if(st){if(st.rots){if(st.must!==false)return passwordView(user,'staff');ROLE='coord';return await coordStart(st)}ROLE='staff';PERMS={...(st.perms||{}),fp:!!st.fp};return await(internStaff()?adminStart():PERMS.fel?fellowStaffStart():loginView('الحساب ملوش أي صلاحية. كلم الأدمن.'))}
     const l=await one('logins',user.uid);
     if(!l){await auth.signOut();return loginView('الحساب غير مفعل. كلم الأدمن.')}
     if(l.suspended){await auth.signOut();return loginView('الحساب موقوف. كلم الأدمن.')}
@@ -472,7 +472,7 @@ async function adminStart(){
   const dl=dupList();if(ROLE==='admin'&&dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
 const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>report()],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
-const TABS=()=>ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'?PERMS.st:PERMS[k]));
+const TABS=()=>PERMS.fp&&ROLE==='staff'?[['abs','رفع البصمة',fpPage],['fel','تقارير الحضور',()=>fpReport()]]:ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'?PERMS.st:PERMS[k]));
 const page=(tab,html)=>{CURTAB=tab;queueRoster();shell('لوحة الأدمن',TABS(),tab);$('m').innerHTML=(canEdit(tab==='home'?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
@@ -1076,6 +1076,20 @@ async function fpStart(file){
     const dd={};for(const m of months)(await all(db.collection('duties').where('month','==',m))).forEach(d=>dd[d.sid+'_'+m]=d);
     const base=active().filter(s=>stOf(s)==='active'),skipped=active().length-base.length;
     const result=[],sids=new Set(),computed=new Set(),noFp=[],noPunch=[],noDuty=new Set();
+    const doFel=canEdit('fel')||!!PERMS.fp,fel=doFel?await all(db.collection('fellows')):[];
+    const felRes=[],felIds=new Set(),felNone=[],felNoDuty=new Set(),fdd={};
+    if(doFel)for(const m of months)(await all(db.collection('fellowDuties').where('month','==',m))).forEach(d=>fdd[d.sid+'_'+m]=d);
+    for(const f of fel){const key=fpKey(f.fp),lo=f.start&&f.start>from?f.start:from,hi=f.end&&f.end<to?f.end:to;if(lo>hi)continue;
+      const pun=punches[key];
+      // a trainee with no punch at all is only listed: the file may simply not include the fellowship
+      if(!key||!pun){felNone.push(f.name);continue}
+      felIds.add(f.id);
+      for(const mo of months){const du=fdd[f.id+'_'+mo];if(!du){felNoDuty.add(f.name+' ('+mo+')');continue}
+        for(const x of du.duties||[]){if(x.date<lo||x.date>hi||ex.includes(x.date))continue;
+          const ts=pun[x.date]||[],nx=pun[addDay(x.date,1)]||[];
+          const ok=x.type==='day'?ts.some(t=>t==null||t<FP.amLatest):x.type==='mid'?ts.some(t=>t==null||(t>=FP.midFrom&&t<=FP.midTo)):ts.some(t=>t==null||t>=FP.nightFrom)||nx.some(t=>t!=null&&t<=FP.nightNextTo);
+          if(!ok)felRes.push({sid:f.id,name:f.name,date:x.date,kind:x.type==='day'?'am':'duty'})}}}
+    felRes.sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.date.localeCompare(b.date));
     for(const s of base){const key=fpKey(s.fp);if(!key){noFp.push(s.name);continue}
       const pun=punches[key]||{};if(!punches[key])noPunch.push(s.name);
       const lo=s.start&&s.start>from?s.start:from,hi=s.end&&s.end<to?s.end:to;if(lo>hi)continue;
@@ -1092,7 +1106,7 @@ async function fpStart(file){
           const ok=x.type==='mid'?ts.some(t=>t==null||(t>=FP.midFrom&&t<=FP.midTo)):ts.some(t=>t==null||t>=FP.nightFrom)||nx.some(t=>t!=null&&t<=FP.nightNextTo);
           if(!ok)result.push({sid:s.id,name:s.name,date:x.date,kind:'duty'})}}}
     result.sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.date.localeCompare(b.date)||a.kind.localeCompare(b.kind));
-    const known=new Set(S.map(s=>fpKey(s.fp)).filter(Boolean)),unk=Object.keys(punches).filter(k=>!known.has(k));
+    const known=new Set([...S,...fel].map(s=>fpKey(s.fp)).filter(Boolean)),unk=Object.keys(punches).filter(k=>!known.has(k));
     const short=a=>esc(a.slice(0,12).join('، '))+(a.length>12?' …':'');
     const warns=(bad?`<p class="warn">${bad} صف تاريخه مش مفهوم وتم تجاهله.</p>`:'')
       +(unk.length?`<p class="warn">${unk.length} رقم بصمة في الملف مش مربوط بأي طبيب: ${short(unk)}</p>`:'')
@@ -1102,7 +1116,15 @@ async function fpStart(file){
       +(skipped?`<p>${skipped} طبيب حالتهم مش "نشط" (منتدب/منقطع) فمتحسبوش.</p>`:'');
     const save=async()=>{
       const picked=[...document.querySelectorAll('.fck')].filter(c=>c.checked).map(c=>result[+c.dataset.i]);
-      if(!confirm('حفظ '+picked.length+' يوم غياب؟'))return;
+      const fpicked=[...document.querySelectorAll('.ffk')].filter(c=>c.checked).map(c=>felRes[+c.dataset.i]);
+      if(!confirm('حفظ '+picked.length+' يوم غياب امتياز و'+fpicked.length+' يوم غياب زمالة؟'))return;
+      if(felIds.size){
+        const old=await all(db.collection('fellowAbsences').where('date','>=',from).where('date','<=',to)),ids=new Set(fpicked.map(p=>p.sid+'_'+p.date+'_'+p.kind)),fops=[];
+        const manual=new Set(old.filter(x=>x.src!=='fp').map(x=>x.id));
+        for(const p of fpicked){const id=p.sid+'_'+p.date+'_'+p.kind;if(!manual.has(id))fops.push({ref:db.collection('fellowAbsences').doc(id),data:{sid:p.sid,date:p.date,kind:p.kind,src:'fp'}})}
+        old.forEach(x=>{if(x.src==='fp'&&felIds.has(x.sid)&&!ids.has(x.id))fops.push({ref:db.collection('fellowAbsences').doc(x.id),del:true})});
+        for(let i=0;i<fops.length;i+=400){const b=db.batch();fops.slice(i,i+400).forEach(o=>o.del?b.delete(o.ref):b.set(o.ref,o.data));await b.commit()}
+      }
       const ex0=await all(db.collection('absences').where('date','>=',months[0]+'-01').where('date','<=',months[months.length-1]+'-31'));
       const keep=new Map(ex0.map(x=>[x.id,x])),ops=[],newIds=new Set();
       picked.forEach(p=>{const id=p.sid+'_'+p.date+'_'+p.kind;newIds.add(id);keep.set(id,{id,sid:p.sid,date:p.date,kind:p.kind});ops.push({ref:db.collection('absences').doc(id),data:{sid:p.sid,date:p.date,kind:p.kind,src:'fp'}})});
@@ -1112,12 +1134,16 @@ async function fpStart(file){
         computed.forEach(k=>{const[sid,m]=k.split('|'),c=cnt[k]||{am:0,duty:0};ops.push({ref:db.collection('absences').doc(sid+'_m_'+m),data:{sid,month:m,monthly:true,am:c.am,duty:c.duty}})})}
       for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(o=>o.del?b.delete(o.ref):b.set(o.ref,o.data));await b.commit()}
       absNow();
-      alert('تم الحفظ ✓');await absences(months[months.length-1])};
+      alert('تم الحفظ ✓');await(PERMS.fp?fpPage():absences(months[months.length-1]))};
     const sum={};result.forEach(r=>{(sum[r.sid]=sum[r.sid]||{name:r.name,am:0,duty:0})[r.kind==='duty'?'duty':'am']++});
     $('fpout').innerHTML=`<p>الفترة: ${dmy(from)} ← ${dmy(to)} · بصمات مقروءة: ${n} · أطباء محسوبين: ${sids.size}</p>`+warns
       +(result.length?'<h3>ملخص</h3>'+table(['الطبيب','غياب صباحي','غياب نبطشيات'],Object.values(sum).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>[esc(x.name),x.am,x.duty]))
         +'<h3>التفاصيل (شيلي العلامة من أي يوم مش غياب)</h3>'+table(['✓','الطبيب','التاريخ','النوع'],result.map((r,i)=>[`<input type="checkbox" class="fck" data-i="${i}" checked>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي'])):'<p>مفيش غياب في الفترة دي ✓</p>')
-      +(sids.size?`<label><input type="checkbox" id="fc_sync" checked> حدّثي جدول الغياب الشهري بالنتيجة (بيستبدل أرقام الشهور دي للأطباء المحسوبين)</label>`+btn('حفظ الغياب',save,'p'):'')};
+      +(doFel&&fel.length?`<h3>الزمالة (${felIds.size} متدرب محسوب)</h3>`
+        +(felNone.length?`<p class="warn">مفيش لهم أي بصمة في الملف فمتحسبوش، راجعهم: ${short(felNone)}</p>`:'')
+        +(felNoDuty.size?`<p class="warn">مفيش جدول مسجل فمتحسبوش: ${short([...felNoDuty])}</p>`:'')
+        +(felRes.length?table(['✓','المتدرب','التاريخ','النوع'],felRes.map((r,i)=>[`<input type="checkbox" class="ffk" data-i="${i}" checked>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي'])):'<p>مفيش غياب زمالة في الفترة دي ✓</p>'):'')
+      +(sids.size||felIds.size?`<label><input type="checkbox" id="fc_sync" checked> حدّثي جدول الغياب الشهري بالنتيجة (بيستبدل أرقام الشهور دي للأطباء المحسوبين)</label>`+btn('حفظ الغياب',save,'p'):'')};
   box.innerHTML=`<p>الملف فيه ${rows.length} صف. اختاري الأعمدة (اخترتها تلقائي لو قدرت):</p>
     <div class="row"><label>رقم البصمة<select id="fc_id">${opts(o,gs(idGuess))}</select></label><label>الاسم (لو موجود في الملف)<select id="fc_nm">${opts(o,gs(nmGuess))}</select></label><label>التاريخ (أو التاريخ والوقت)<select id="fc_dt">${opts(o,gs(dtGuess))}</select></label><label>وقت (لو منفصل)<select id="fc_t1">${opts(o,'')}</select></label><label>وقت تاني (مثلًا الانصراف)<select id="fc_t2">${opts(o,'')}</select></label></div>
     <div class="row"><label>من تاريخ (اختياري)<input type="date" id="fc_from"></label><label>إلى تاريخ (اختياري)<input type="date" id="fc_to"></label><label>استبعاد يوم (إجازة رسمية)<input type="date" id="fc_ex"></label>${btn('استبعاد',()=>{const v=$('fc_ex').value;if(v&&!ex.includes(v)){ex.push(v);exBox()}})}</div>
@@ -1915,7 +1941,12 @@ async function usersPage(){
       if(badPw(pw))return;
       if(!rots.length)return alert('اختار روتيشن واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
-      await newStaffLogin(name,{rots,pass:$('cpass').checked,must:true},pw);await syncRoster(true);alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
+      await newStaffLogin(name,{rots,pass:$('cpass').checked,must:true},pw);await syncRoster(true);alert('اتعمل المنسق ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)+card('مسئول البصمة جديد',`<p>يرفع تقرير البصمة، ويطلع تقارير الصباحي والنبطشيات للامتياز والزمالة.</p><div class="row"><label>اسم المستخدم<input id="pn"></label><label>كلمة السر<input id="pp"></label>${btn('إضافة مسئول البصمة',async()=>{
+      const name=digits($('pn').value),pw=$('pp').value;
+      if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
+      if(badPw(pw))return;
+      if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
+      await newStaffLogin(name,{fp:true,perms:{abs:'e',fel:'v'}},pw);alert('اتعمل مسئول البصمة ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}</div>`)+card('مستخدم جديد',`<div class="row"><label>اسم المستخدم<input id="un"></label><label>كلمة السر<input id="up"></label></div><div class="row">${btn('اختيار: يشوف كل حاجة',()=>fill(PRESETS.viewer))}${btn('اختيار: مسئول الزمالة',()=>fill(PRESETS.fellow))}</div><p><label><input type="checkbox" id="ufull"> <b>أدمن كامل (تحكم في كل حاجة زيي)</b></label></p>${selects('new',{})}${btn('إضافة المستخدم',async()=>{
       const name=digits($('un').value),pw=$('up').value,perms=readPerms('new'),full=$('ufull').checked;
       if(!userOk(name))return alert('الاسم من 3 لـ30 حرف، فيه حرف واحد على الأقل، من غير مسافات أو @ أو /، وميبدأش بحرف z.');
       if(badPw(pw))return;
@@ -1923,9 +1954,9 @@ async function usersPage(){
       if(!full&&!Object.keys(perms).length)return alert('اختار صلاحية لقسم واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
       await newStaffLogin(name,full?{full:true}:{perms},pw);alert('اتعمل المستخدم ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)
-    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':' · مشاهدة بس'):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).update({pass:!u.pass});await usersPage()}):'')+(u.full||u.rots?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
+    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.fp?'<b>مسئول البصمة</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':' · مشاهدة بس'):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).update({pass:!u.pass});await usersPage()}):'')+(u.full||u.rots||u.fp?'':btn('الصلاحيات',()=>editPerms(u)))+btn('تغيير كلمة السر',async()=>{
         const pw=prompt('كلمة السر الجديدة لـ '+u.name+':');if(pw===null||badPw(pw))return;
-        await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots,pass:!!u.pass,must:true}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
+        await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots,pass:!!u.pass,must:true}:u.fp?{fp:true,perms:u.perms}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
       +btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')])))+'<div id="pedit"></div>');
 }
 async function fellowStaffStart(){
@@ -2125,4 +2156,44 @@ async function coordStart(st){
       return now<passFrom(x.end)?'يفتح يوم '+dmy(passFrom(x.end)):'انتهت مدة التسجيل'};
     $('co_l').innerHTML='<p><b>'+esc(r)+' · '+when+' · العدد: '+l.length+'</b></p>'+note+table(['الاسم','الموبايل','الجامعة',...(day?['النوبة']:[]),'بداية الروتيشن','نهاية الروتيشن','الاجتياز'],l.map(x=>[esc(x.name),esc(x.phone),esc(x.uni||''),...(day?[shifts(x)]:[]),dmy(x.start),dmy(x.end),passCell(x)]))};
   ['co_r','co_k','co_m','co_a','co_b','co_s'].forEach(x=>$(x).onchange=load);await load();
+}
+
+/* ---------- fingerprint officer: upload the report, and print who is scheduled (morning / night shifts) ---------- */
+async function fpPage(){
+  track('fpup',fpPage);
+  page('abs',()=>card('رفع تقرير البصمة','<p>ارفع تقرير البصمة (ملف Excel) والبرنامج يحسب غياب أطباء الامتياز والزمالة من جدول كل واحد. راجع النتيجة قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls"><div id="fpbox"></div>'));
+  $('fpf').onchange=e=>{const f=e.target.files[0];if(!f)return;if(!/\.xlsx?$/i.test(f.name))return alert('ارفع ملف Excel بس (xlsx أو xls).');fpStart(f)};
+}
+async function fpReport(kind='intern',month=thisMonth()){
+  track('fprep',()=>fpReport(kind,month));
+  const[y,m]=month.split('-').map(Number),last=new Date(Date.UTC(y,m,0)).getUTCDate();
+  const dates=Array.from({length:last},(_,i)=>month+'-'+pad(i+1));
+  const dayList=a=>a.length?a.map(d=>+d.slice(8)).join('، '):'—';
+  const absent={};
+  for(const a of await all(db.collection(kind==='intern'?'absences':'fellowAbsences').where('date','>=',dates[0]).where('date','<=',dates[last-1])))(absent[a.sid]=absent[a.sid]||{am:new Set(),duty:new Set()})[a.kind==='duty'?'duty':'am'].add(a.date);
+  const count=set=>set&&set.size?set.size+' ('+dayList([...set].sort())+')':'0';
+  const split=(sid,days)=>[dayList(days),count(absent[sid]?.am)];
+  const gone=sid=>count(absent[sid]?.duty);
+  const HEAD=['أيام الصباحي بالجدول','غياب صباحي','النوبتجيات بالجدول','غياب النوبتجيات'],NONE='<span class="warn">مفيش جدول</span>';
+  const nights=d=>(d?.duties||[]).filter(x=>x.type==='mid'||x.type==='overnight').sort((a,b)=>a.date.localeCompare(b.date)).map(x=>+x.date.slice(8)+' ('+(x.type==='mid'?'ميد':'مبيت')+')').join('، ')||'—';
+  let head,rows;
+  if(kind==='intern'){
+    const duty={};for(const d of await all(db.collection('duties').where('month','==',month)))duty[d.sid]=d;
+    head=['الاسم','رقم البصمة','الروتيشن',...HEAD];
+    rows=activeOnly().filter(x=>(!x.start||x.start<=dates[last-1])&&(!x.end||x.end>=dates[0])).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>{
+      const d=duty[x.id],rots=(x.rotations||[]).filter(r=>r.start&&r.end&&r.start<=dates[last-1]&&r.end>=dates[0]).map(r=>r.name).join(' ثم ');
+      const am=d?dates.filter(t=>(AM_DAYS[d.group]||[]).includes(new Date(t+'T12:00:00').getDay())&&(!x.start||t>=x.start)&&(!x.end||t<=x.end)):[];
+      return[esc(x.name),esc(x.fp),esc(rots||'—'),...(d?split(x.id,am):[NONE,'—']),d?nights(d):NONE,gone(x.id)]});
+  }else{
+    const[F,D]=await Promise.all([all(db.collection('fellows')),all(db.collection('fellowDuties').where('month','==',month))]);
+    const duty={};for(const d of D)duty[d.sid]=d;
+    head=['الاسم','رقم البصمة','القسم',...HEAD];
+    rows=F.filter(x=>(!x.start||x.start<=dates[last-1])&&(!x.end||x.end>=dates[0])).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar')).map(x=>{
+      const d=duty[x.id];
+      return[esc(x.name),esc(x.fp),esc(x.dept),...(d?split(x.id,(d.duties||[]).filter(v=>v.type==='day').map(v=>v.date).sort()):[NONE,'—']),d?nights(d):NONE,gone(x.id)]});
+  }
+  if(!$('app'))return;
+  page('fel',()=>card('تقارير الحضور',`<div class="row noprint"><label>التقرير<select id="fk">${opts([['intern','أطباء الامتياز'],['fellow','أطباء الزمالة']],kind)}</select></label><label>الشهر<input type="month" id="fmo" value="${month}"></label><label>بحث بالاسم أو البصمة<input id="fs"></label></div><p><b>${kind==='intern'?'أطباء الامتياز':'أطباء الزمالة'} · شهر ${month} · العدد: ${rows.length}</b></p><div id="ftbl">`+table(head,rows)+'</div>'+exportBar()));
+  $('fk').onchange=$('fmo').onchange=()=>{if($('fmo').value)fpReport($('fk').value,$('fmo').value)};
+  $('fs').oninput=()=>{const q=digits($('fs').value);document.querySelectorAll('#ftbl tbody tr').forEach(tr=>tr.style.display=!q||tr.textContent.includes(q)?'':'none')};
 }
