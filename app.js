@@ -1957,8 +1957,10 @@ async function deptsPage(){
 const AFF_SIGN=[{t:'شئون الأطباء',n:'أ/ محمود بدوى'},{t:'مدير الإدارة',n:'أ/ سماح قدري'},{t:'مدير عام الخدمات الطبية',n:'أ.د/ فؤاد زناتي'},{t:'المدير التنفيذي',n:'ا.د/ محمد صبرى'},{t:'عميد الكلية',n:'ا.د/ محمد النعمانى'}];
 async function affidavit(s){
   const SG=(await one('meta','affSign').catch(()=>null))?.list||AFF_SIGN;
-  const rows=doneRots(s).sort((a,b)=>a.start.localeCompare(b.start)).map(r=>({...r}));
-  if(!rows.length)return alert('الطبيب لسه مخلصش أي روتيشن.');
+  // finished rotations plus the one he is in now (can be unticked before printing)
+  const running=(s.rotations||[]).filter(r=>r.name&&r.start&&r.end&&r.start<=today()&&r.end>today());
+  const rows=[...doneRots(s),...running].sort((a,b)=>a.start.localeCompare(b.start)).map(r=>({...r}));
+  if(!rows.length)return alert('الطبيب لسه مبدأش أي روتيشن.');
   const d=v=>ARD(v.split('-').map(Number).join('/'));
   const uni=/^(ال)?جامع/.test(s.uni||'')?s.uni:'جامعة '+(s.uni||'');
   let female=s.cert?.gender==='f';
@@ -1968,7 +1970,7 @@ async function affidavit(s){
   ov.innerHTML=`<div class="bar"><button id="affp">طباعة</button><button class="x" id="affx">إغلاق</button>
 <span class="tl"><select id="affg"><option value="m">طبيب</option><option value="f">طبيبة</option></select></span><span class="tl">مسافة أعلى الصفحة (سم) <input type="number" id="afft" min="0" max="12" step="0.5" value="3"></span>
 <button class="x" id="affs">حفظ أسماء التوقيعات</button>
-<div class="pn"><b>الأقسام اللي هتظهر (شيل العلامة من اللي مش عاوزه):</b><div class="g">${rows.map((r,i)=>`<span><input type="checkbox" id="affr${i}" checked> ${esc(r.name)}</span>`).join('')}</div></div>
+<div class="pn"><b>الأقسام اللي هتظهر (شيل العلامة من اللي مش عاوزه):</b><div class="g">${rows.map((r,i)=>`<span><input type="checkbox" id="affr${i}" checked> ${esc(r.name)}${r.end>today()?' <span class="warn">(شغال فيه حاليًا، لسه مخلصش)</span>':''}</span>`).join('')}</div></div>
 <div>أي سطر في الإفادة تقدر تدوس عليه وتعدله قبل الطباعة.</div></div>
 <div id="certwrap"><div id="certsheet"><div id="certin"></div></div></div>`;
   document.body.appendChild(ov);
