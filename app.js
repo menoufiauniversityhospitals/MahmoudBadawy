@@ -881,6 +881,23 @@ if(!document.getElementById('stpcss')){const st=document.createElement('style');
 .stp .bdg{display:inline-block;margin-right:8px;padding:2px 12px;border-radius:12px;font-size:13px;font-weight:bold;background:#fff;vertical-align:middle}
 .stp .st-active{color:#2b8a3e}.stp .st-seconded{color:#1971c2}.stp .st-dropped{color:#c92a2a}.stp .st-evacuated{color:#495057}
 @media(max-width:600px){.stp .fgrid{grid-template-columns:1fr 1fr}.stp .c{padding:10px}.stp .c>h2{margin:-10px -10px 12px}}`;document.head.appendChild(st)}
+// student page layout (scoped to #m.sp): profile card, tabs, sticky save bar. Tabs only hide cards, so every input stays readable on save
+if(!document.getElementById('spcss')){const st=document.createElement('style');st.id='spcss';st.textContent=`
+.sp .prof{background:#fff;border:1px solid #d5e0e3;border-radius:16px;overflow:hidden;text-align:center;margin-bottom:12px;color:#14262b}
+.sp .prof .band{height:56px;background:#0b7285}
+.sp .av{width:64px;height:64px;margin:-32px auto 6px;border-radius:50%;border:3px solid #fff;background:#e1f5ee;color:#085041;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:bold}
+.sp .pb{padding:0 14px 14px}.sp .chip{display:inline-block;margin:6px 3px;padding:2px 12px;border-radius:12px;background:#e3f2f5;color:#0b7285;font-size:13px}
+.sp .ends{display:flex;justify-content:space-between;font-size:12px;color:#5c747b}
+.sp .bar2{height:8px;border-radius:4px;background:#e3f2f5;overflow:hidden}.sp .bar2 i{display:block;height:8px;background:#0b7285}
+.sp .duo{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px;font-size:13px;color:#5c747b}.sp .duo b{display:block;font-size:16px;color:#14262b}
+.sp .tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.sp .tabs button{flex:1 1 40%;padding:10px;border-radius:10px;border:1px solid #b8c4c8;background:#fff;color:#14262b;font-weight:bold;cursor:pointer}
+.sp .tabs button.on{background:#0b7285;border-color:#0b7285;color:#fff}
+.sp[data-t="0"]>:is(.c,.row):not([data-t="0"]),.sp[data-t="2"]>:is(.c,.row):not([data-t="2"]),.sp[data-t="3"]>:is(.c,.row):not([data-t="3"]){display:none}
+.sp[data-t="1"]>:is(.c,.row)[data-t]:not([data-t="1"]){display:none}
+.sp .savebar{position:sticky;bottom:0;z-index:40;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px;background:#fff;border-top:1px solid #d5e0e3}
+.sp .savebar button{padding:10px 20px;border-radius:10px;font-weight:bold}.sp .savebar span{color:#b35c00;font-size:13px}
+.sp details{margin:10px 0}.sp summary{cursor:pointer;font-weight:bold}
+@media print{.sp .tabs,.sp .savebar,.sp details{display:none}}`;document.head.appendChild(st)}
 async function edit(student,pre,regId){
   const sec=pre?._cat||(CURTAB.startsWith('c_')?CURTAB.slice(2):'');
   let openedId=student?student.id:null;
@@ -986,7 +1003,34 @@ async function edit(student,pre,regId){
     const total=ms.reduce((t,m)=>t+(+s.pays[m].amount||0),0),per=+s.fee||total/cur,nm=Array.from({length:n},(_,i)=>addMonth(st,i)),busy=nm.find(x=>s.pays[x]&&!ms.includes(x));
     if(busy)return alert('الشهر '+busy+' عليه إيصال تاني، مينفعش الوصل يغطيه.');
     ms.forEach(m=>delete s.pays[m]);nm.forEach(m=>{s.pays[m]=n>1?{receipt:p0.receipt,date:p0.date,amount:per,part:n}:{receipt:p0.receipt,date:p0.date,amount:per}});draw()};
+  let spTab=0,drawn=false;
+  const decorate=()=>{
+    const m=$('m');m.classList.add('sp');
+    const cards=[...m.querySelectorAll(':scope>.c')];if(!cards.length)return;
+    cards.forEach((c,i)=>{const h=c.querySelector('h2')?.textContent||'';c.dataset.t=!i?0:/المدفوعات/.test(h)?2:/الغياب|النبطشيات/.test(h)?3:1});
+    const actions=[...m.querySelectorAll(':scope>.row')],bar=document.createElement('div');bar.className='savebar noprint';
+    const row=actions.find(r=>!r.querySelector('button')?.textContent.includes('Excel')&&!r.querySelector('button')?.textContent.includes('طباعة'));
+    actions.filter(r=>r!==row).forEach(r=>r.dataset.t=2);
+    if(row){bar.append(row.firstElementChild);
+      if(row.children.length){const d=document.createElement('details');d.innerHTML='<summary>إجراءات الحساب</summary>';row.replaceWith(d);d.append(row)}else row.remove()}
+    const fb=$('backBtn');if(fb){bar.insertAdjacentHTML('beforeend',btn('→ رجوع',goBack));fb.remove()}
+    const warn=document.createElement('span');warn.textContent='فيه تعديلات لسه متحفظتش';warn.hidden=!DIRTY;bar.append(warn);
+    m.append(bar);m.oninput=()=>{warn.hidden=false};
+    bar.firstElementChild?.addEventListener('click',()=>setTimeout(()=>{warn.hidden=!DIRTY},1500));
+    const total=s.start&&s.end?new Date(s.end)-new Date(s.start):0,pct=total>0?Math.round(Math.min(100,Math.max(0,(new Date(today())-new Date(s.start))/total*100))):0;
+    const words=String(s.name||'').replace(/^د\s*[\/.]\s*/,'').trim().split(/\s+/),paid=Object.keys(s.pays||{}).sort().pop();
+    const names=['البيانات','التدريب','المدفوعات','الغياب والنبطشيات'];
+    m.insertAdjacentHTML('afterbegin',`<div class="prof"><div class="band"></div><div class="pb"><div class="av">${esc(words.slice(0,2).map(w=>w[0]||'').join(' '))}</div>
+<b style="font-size:18px">${esc(s.name||'طبيب جديد')}</b><div>${esc(s.uni||'')}${s.fp?'، بصمة '+esc(s.fp):''}</div>
+<span class="chip">${stName(s)}</span>${isGov(s)?'':`<span class="chip">النظام ${s.system==='new'?'الجديد':'القديم'}</span>`}${s.suspended?'<span class="chip">الحساب موقوف</span>':''}
+<div class="ends"><span>${dmy(s.start)}</span><span>${total>0?pct+'% من المدة':''}</span><span>${dmy(s.end)}</span></div><div class="bar2"><i style="width:${pct}%"></i></div>
+<div class="duo"><div>الروتيشن الحالي<b>${curRot(s)}</b></div><div>آخر شهر مدفوع<b>${esc(paid||'—')}</b></div></div></div></div>
+<div class="tabs noprint">${names.map((n,i)=>cards.some(c=>c.dataset.t==i)?`<button data-tab="${i}">${n}</button>`:'').join('')}</div>`);
+    const tabs=[...m.querySelectorAll('.tabs button')],show=i=>{spTab=i;m.dataset.t=i;tabs.forEach(b=>b.classList.toggle('on',+b.dataset.tab===i))};
+    tabs.forEach(b=>b.onclick=()=>show(+b.dataset.tab));show(spTab);
+  };
   const draw=()=>{
+    if(drawn)DIRTY=true;drawn=true;
     const gov=isGov(s),hide=gov?' style="display:none"':'';
     if(gov&&!s.periods?.length)s.periods=[{start:s.start||'',end:s.end||''}];
     page(sec?'c_'+sec:'st',()=>card(esc(s.name||'طبيب جديد')+(student?' <span class="bdg st-'+stOf(s)+'">'+stName(s)+'</span>':'')+(s.suspended?' <span class="warn" style="background:#fff;border-radius:10px;padding:1px 8px">(الحساب موقوف)</span>':''),`<div class="row fgrid">${F.map(([k,l,t])=>`<label${k==='start'||k==='end'?hide:''}>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(k==='extra'?(s.extraPhones||[]).join(' - '):s[k]||'')}"></label>`).join('')}
@@ -1030,6 +1074,7 @@ async function edit(student,pre,regId){
     if(!student)for(const k of['name','nid','fp','phone']){const el=$('f_'+k);if(el)el.onchange=async()=>{read();const t=findTwin(S,s,null);if(t)await twinStop(t,openTwin)}}
     if(student)showPassed(s);
     if(student){$('dutym').onchange=e=>{if(!e.target.value)return;dmon=e.target.value;loadDuty(dmon)};loadDuty(dmon)}
+    decorate();
   };
   draw();
 }
@@ -2208,7 +2253,7 @@ async function showPassed(s){
   const done=new Set((await all(db.collection('passed').where('sid','==',s.id)).catch(()=>[])).map(x=>x.id));
   if(!at||at!==$('m'))return;
   const state=r=>done.has(passId(s.id,r.start))?'<b>✔ اجتاز</b>':!r.end||r.end>=today()?'لسه مخلصش':'<span class="warn">✘ متسجلش اجتياز</span>';
-  at.insertAdjacentHTML('beforeend',card('اجتياز الروتيشنات',table(['الروتيشن','من','إلى','الاجتياز'],(s.rotations||[]).filter(r=>r.start).map(r=>[esc(r.name),dmy(r.start),dmy(r.end),state(r)]))));
+  at.insertAdjacentHTML('beforeend',card('اجتياز الروتيشنات',table(['الروتيشن','من','إلى','الاجتياز'],(s.rotations||[]).filter(r=>r.start).map(r=>[esc(r.name),dmy(r.start),dmy(r.end),state(r)]))));const sb=at.querySelector(':scope>.savebar');if(sb)at.append(sb);
 }
 
 // added departments can be removed; the official ones are fixed. One still used by interns is moved to another first.
