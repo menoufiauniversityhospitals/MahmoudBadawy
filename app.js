@@ -21,7 +21,7 @@ appCheckOn(app2);
 const auth2=app2.auth();
 
 const $=id=>document.getElementById(id);
-document.body.insertAdjacentHTML('afterbegin','<div style="background:#fff3cd;color:#14262b;text-align:center;padding:7px 10px;font-weight:bold;border-bottom:1px solid #e0c36a">مسئول أطباء الامتياز: أ/ محمود بدوى <a href="tel:01094472049" dir="ltr">01094472049</a></div>');
+document.body.insertAdjacentHTML('afterbegin','<div style="background:#fff3cd;color:#14262b;text-align:center;padding:7px 10px;font-weight:bold;border-bottom:1px solid #e0c36a">مسئول أطباء الامتياز: أ/ محمود بدوى <a href="tel:01094472049" dir="ltr">01094472049</a> <span style="display:inline-block;margin-right:14px">مدير الإدارة: د/ سماح قدري</span></div>');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const isMail=v=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v||'').trim());
 const digits=s=>String(s??'').replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
@@ -500,7 +500,7 @@ async function adminStart(){
   if(synced&&ROLE==='admin')try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
 }
 const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],...FCATS.filter(([k])=>k!=='other'||S.some(x=>catKey(x)==='other')).map(([k,l])=>['c_'+k,l,()=>students('c_'+k)]),['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>{RCAT='';RLOCK=false;return report()}],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
-const TABS=()=>PERMS.fp&&ROLE==='staff'?[['abs','رفع البصمة',fpPage],['fel','تقارير الحضور',()=>fpReport()],['rep','تقارير الأطباء',()=>fpInterns()]]:ALLTABS().filter(([k])=>ROLE!=='admin'||!['c_gov','c_private','c_out','req','abs','reg'].includes(k)).filter(([k])=>ROLE==='admin'||(k==='home'||k.startsWith('c_')?PERMS.st:PERMS[k]));
+const TABS=()=>PERMS.fp&&ROLE==='staff'?[['abs','رفع البصمة',fpPage],['fel','تقارير الحضور',()=>fpReport()],['rep','تقارير الأطباء',()=>fpInterns()]]:ALLTABS().filter(([k])=>ROLE!=='admin'||!['c_menoufia','c_gov','c_private','c_out','req','abs','reg'].includes(k)).filter(([k])=>ROLE==='admin'||(k==='home'||k.startsWith('c_')?PERMS.st:PERMS[k]));
 const page=(tab,html)=>{CURTAB=tab;queueRoster();shell('لوحة الأدمن',TABS(),tab);if(PERMS.fp&&ROLE==='staff')officerLook();$('m').innerHTML=(PERMS.fp&&ROLE==='staff'||canEdit(tab==='home'||tab.startsWith('c_')?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
   const m=$('m');if(m.querySelector('table')&&![...m.querySelectorAll('button')].some(b=>b.textContent.trim()==='تصدير Excel'))m.insertAdjacentHTML('beforeend',exportBar())};
@@ -559,7 +559,7 @@ async function homeExtra(){
   if(ROLE==='admin')try{ABSN=(await all(db.collection('absEdits').where('seen','==',false))).length}catch(e){console.error('absEdits',e)}
   if(curKey()!=='home'||document.getElementById('homeX'))return;
   if(ROLE==='admin'&&ABSN)$('m').insertAdjacentHTML('afterbegin','<div class="c"><b class="warn">⚠ مسئول البصمة عدّل الغياب ('+ABSN+' تعديل جديد)</b><div class="row">'+btn('شوف التعديلات',absEditsView,'p')+'</div></div>');
-  $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="row noprint">'+btn('تدريبهم هيخلص خلال 30 يوم: '+endingSoon().length,()=>report('ending'))+btn('💾 نسخة احتياطية',backup)+btn('♻️ استرجاع نسخة',restoreBackup)+btn('📜 سجل التعديلات',auditView)+(ROLE==='admin'?btn('✏️ تعديلات مسئول البصمة',absEditsView):'')+'</div>');
+  $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="hm-s noprint"><h2>أدوات النظام</h2><div class="row">'+btn('💾 نسخة احتياطية',backup)+btn('♻️ استرجاع نسخة',restoreBackup)+btn('📜 سجل التعديلات',auditView)+(ROLE==='admin'?btn('✏️ تعديلات مسئول البصمة',absEditsView):'')+'</div></div>');
 }
 const saveLists=()=>db.collection('meta').doc('lists').set({unis:L.unis,rots:L.rots});
 const active=()=>S.filter(s=>!s.evacuated);
@@ -594,7 +594,15 @@ const noFp=s=>!String(s.fp||'').trim();   // student with no fingerprint number
 function home(){
   RCAT='';RLOCK=false;
   track('home',home);
-  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طبيب جديد',newDoctor,'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('📄 شهادات وإفادات',()=>papersPage(),'p')}${ROLE==='admin'?btn('📥 استيراد الغياب',()=>absences()):''}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}${ROLE==='admin'?btn('🔒 تأمين كلمات السر',securePasswords):''}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['أطباء الامتياز الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  if(!document.getElementById('hmcss')){const st=document.createElement('style');st.id='hmcss';st.textContent=`
+.hm-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+.hm-g button{width:100%;margin:0;padding:12px;border-radius:12px;border:1px solid #d5e0e3;border-right:5px solid #0b7285;background:#fff;color:#14262b;text-align:right;cursor:pointer}
+.hm-g button.w{border-right-color:#d97706}.hm-g button.r{border-right-color:#dc2626}.hm-g b{display:block;font-size:26px;margin-top:4px}
+.hm-s{background:#fff;color:#14262b;border:1px solid #d5e0e3;border-radius:12px;padding:12px;margin-bottom:12px}.hm-s h2{margin:0 0 8px;font-size:16px}
+.hm-s .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}`;document.head.appendChild(st)}
+  const stat=([l,n,f,c])=>btn(l+'<b>'+n+'</b>',f,c);
+  page('home',()=>`<div class="hm-g noprint">${[['أطباء الامتياز النشطين',activeOnly().length,()=>students(),''],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid'),'w'],['إيصالات مستنية',R.length,requests,'w'],['طلبات تسجيل جديدة',REGN,registrations,'w'],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended'),'r'],['تدريبهم هيخلص خلال 30 يوم',endingSoon().length,()=>report('ending'),''],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'}),'r'],['نبطشيات الشهر الجديد',nextMonth(),dutiesPage,'']].map(stat).join('')}</div>
+<div class="hm-s noprint"><h2>شغل يومي</h2><div class="row">${btn('＋ تسجيل طبيب جديد',newDoctor,'p')}${ROLE==='admin'?btn('📥 استيراد الغياب',()=>absences()):''}${btn('📄 شهادات وإفادات',()=>papersPage(),'p')}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}</div></div>`
   +(S.length?'':card('البداية','<p>مفيش أطباء لسه. دوس "＋ تسجيل طبيب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
   homeExtra();
 }
@@ -2267,7 +2275,7 @@ async function usersPage(){
       if(!full&&!Object.keys(perms).length)return alert('اختار صلاحية لقسم واحد على الأقل.');
       if(await one('fpmap',name))return alert('الاسم ده مستخدم قبل كده.');
       await newStaffLogin(name,full?{full:true}:{perms},pw);alert('اتعمل المستخدم ✓\nالاسم: '+name+'\nكلمة السر: '+pw);await usersPage()},'p')}`)
-    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.fp?'<b>مسئول البصمة</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':' · مشاهدة بس'):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).update({pass:!u.pass});await usersPage()}):'')+btn('تعديل الصلاحيات',()=>editPerms(u))+btn('تغيير كلمة السر',async()=>{
+    +card('المستخدمين',table(['الاسم','الصلاحيات',''],U.map(u=>[esc(u.name),u.full?'<b>أدمن كامل</b>':u.fp?'<b>مسئول البصمة</b>':u.rots?'منسق: '+esc(u.rots.join('، '))+(u.pass?' · <b>يسجل اجتياز</b>':''):permsText(u.perms),(u.rots?btn(u.pass?'منع تسجيل الاجتياز':'السماح بتسجيل الاجتياز',async()=>{await db.collection('staff').doc(u.id).update({pass:!u.pass});await usersPage()}):'')+btn('تعديل الصلاحيات',()=>editPerms(u))+btn('تغيير كلمة السر',async()=>{
         const pw=prompt('كلمة السر الجديدة لـ '+u.name+':');if(pw===null||badPw(pw))return;
         await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots,pass:!!u.pass,must:true}:u.fp?{fp:true,perms:u.perms}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
       +btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')])))+'<div id="pedit"></div>');
