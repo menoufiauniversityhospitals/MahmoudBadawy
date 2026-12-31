@@ -500,7 +500,7 @@ async function adminStart(){
   if(synced&&ROLE==='admin')try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
   const dl=dupList();if(ROLE==='admin'&&dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
-const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],...FCATS.filter(([k])=>k!=='other'||S.some(x=>catKey(x)==='other')).map(([k,l])=>['c_'+k,l,()=>students('c_'+k)]),['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>{RCAT='';return report()}],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
+const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],...FCATS.filter(([k])=>k!=='other'||S.some(x=>catKey(x)==='other')).map(([k,l])=>['c_'+k,l,()=>students('c_'+k)]),['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>{RCAT='';RLOCK=false;return report()}],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
 const TABS=()=>PERMS.fp&&ROLE==='staff'?[['abs','رفع البصمة',fpPage],['fel','تقارير الحضور',()=>fpReport()],['rep','تقارير الأطباء',()=>fpInterns()]]:ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'||k.startsWith('c_')?PERMS.st:PERMS[k]));
 const page=(tab,html)=>{CURTAB=tab;queueRoster();shell('لوحة الأدمن',TABS(),tab);if(PERMS.fp&&ROLE==='staff')officerLook();$('m').innerHTML=(PERMS.fp&&ROLE==='staff'||canEdit(tab==='home'||tab.startsWith('c_')?'st':tab)?'':'<p class="warn noprint">👁 القسم ده للمشاهدة فقط</p>')+html();
   // every admin page with a table gets the print / Excel buttons (unless it already has them)
@@ -597,7 +597,7 @@ const stName=s=>(STATUS.find(x=>x[0]===stOf(s))||[,''])[1];
 const ended=()=>activeOnly().filter(s=>s.end&&s.end<today());
 const noFp=s=>!String(s.fp||'').trim();   // student with no fingerprint number
 function home(){
-  RCAT='';
+  RCAT='';RLOCK=false;
   track('home',home);
   page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طبيب جديد',newDoctor,'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('📄 شهادات وإفادات',()=>papersPage(),'p')}${ROLE==='admin'?btn('📥 استيراد الجامعات الحكومية',()=>govImport()):''}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}${ROLE==='admin'?btn('🔒 تأمين كلمات السر',securePasswords)+btn('تحميل كشف كلمات السر',exportPws):''}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['أطباء الامتياز الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش أطباء لسه. دوس "＋ تسجيل طبيب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
@@ -627,7 +627,7 @@ const catKey=s=>isGov(s)?'gov':uniCat(s.uni);
 const catLabel=k=>(FCATS.find(x=>x[0]===k)||[,''])[1];
 const GOV_UNIS=['القاهرة','عين شمس','الاسكندرية','الازهر','بنها','طنطا','المنصورة','الزقازيق','السويس','الفيوم'].map(x=>'جامعة '+x);
 const catUnis=(k,list)=>[...new Set([...(k==='gov'?GOV_UNIS:k==='menoufia'?['جامعة المنوفية']:[]),...list])].filter(u=>u&&uniCat(u)===k);
-let RCAT='';   // category chosen in the reports page
+let RCAT='',RLOCK=false;   // category chosen in the reports page
 const inCat=s=>!RCAT||(!!s&&catKey(s)===RCAT);
 // first question of any new registration: which section
 function newDoctor(){
@@ -637,7 +637,7 @@ function newDoctor(){
     +(mine?FCATS.filter(([k])=>k!=='other').map(([k,l])=>btn(l,()=>edit(null,{_cat:k}),'p')).join(''):'')
     +(ROLE==='admin'||PERMS.fel?btn('الزمالة',()=>fellowEdit(null),'p'):'')+'</div>'));
 }
-const uniOpts=sel=>opts([['','كل الجامعات'],...[...new Set(S.map(s=>s.uni).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'))],sel);
+const uniOpts=(sel,cat)=>opts([['','كل الجامعات'],...[...new Set((cat?S.filter(x=>catKey(x)===cat):S).map(s=>s.uni).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'))],sel);
 const curRot=s=>{const t=today(),r=(s.rotations||[]).find(r=>r.start&&r.end&&r.start<=t&&t<=r.end);return r?esc(r.name):'—'};
 /* ---------- certificate: the official form (A4 portrait). Extra data lives in s.cert; every line is editable before printing ---------- */
 const CERT_CSS=`#certov{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100;background:#e5e7eb;overflow:auto;padding:10px;font-family:Cairo,Tahoma,Arial,sans-serif;direction:rtl}
@@ -838,7 +838,7 @@ function students(mode,pre){
   track('st:'+(mode||''),()=>students(mode,{restore:true}));
   let NST={};
   const cat=mode?.startsWith('c_')?mode.slice(2):'';
-  page(cat?mode:'st',()=>card(cat?catLabel(cat):mode==='ended'?'انتهى تدريبهم':'أطباء الامتياز',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev">${opts([['','النشطين'],['all','الكل'],...STATUS],'')}</select></label><label style="${cat?'display:none':''}"><select id="ct">${opts([['','كل أنواع الجامعات'],...UCATS],'')}</select></label><label><select id="su">${uniOpts('')}</select></label><label><select id="mi">${opts([['','كل أطباء الامتياز'],['nofp','بدون رقم بصمة'],['nomail','بدون إيميل']],'')}</select></label>${btn('＋ طبيب جديد',()=>cat&&cat!=='other'?edit(null,{_cat:cat}):newDoctor(),'p')}${cat==='gov'&&ROLE==='admin'?btn('📥 استيراد الجامعات الحكومية',()=>govImport()):''}${cat?btn('📊 تقارير الفئة',()=>{RCAT=cat;return report()}):'' }${btn('تصدير أطباء الامتياز (Excel)',()=>exportStudents(getList(),cat||$('ev').value))}${btn('تصدير جميع البيانات',()=>exportAllDetails(cat),'p')}${btn('🔔 فحص الإشعارات',()=>checkPush())}</div><div id="lst"></div>`));
+  page(cat?mode:'st',()=>card(cat?catLabel(cat):mode==='ended'?'انتهى تدريبهم':'أطباء الامتياز',`<div class="row noprint"><input id="q" placeholder="اسم أو بصمة أو موبايل"><label><select id="ev">${opts([['','النشطين'],['all','الكل'],...STATUS],'')}</select></label><label style="${cat?'display:none':''}"><select id="ct">${opts([['','كل أنواع الجامعات'],...UCATS],'')}</select></label><label><select id="su">${uniOpts('',cat)}</select></label><label><select id="mi">${opts([['','كل أطباء الامتياز'],['nofp','بدون رقم بصمة'],['nomail','بدون إيميل']],'')}</select></label>${btn('＋ طبيب جديد',()=>cat&&cat!=='other'?edit(null,{_cat:cat}):newDoctor(),'p')}${cat==='gov'&&ROLE==='admin'?btn('📥 استيراد الجامعات الحكومية',()=>govImport()):''}${cat?btn('📊 تقارير الفئة',()=>{RCAT=cat;RLOCK=true;return report()}):'' }${btn('تصدير أطباء الامتياز (Excel)',()=>exportStudents(getList(),cat||$('ev').value))}${btn('تصدير جميع البيانات',()=>exportAllDetails(cat),'p')}${btn('🔔 فحص الإشعارات',()=>checkPush())}</div><div id="lst"></div>`));
   // the students matching the current filters (status / university / search); the Excel export uses the same list
   const getList=()=>{const q=$('q').value.trim(),ev=$('ev').value,u=$('su').value,mi=$('mi').value;
     return(mode==='ended'?ended():S.filter(s=>ev==='all'||(ev===''?stOf(s)==='active':stOf(s)===ev))).filter(s=>!u||s.uni===u).filter(s=>cat?catKey(s)===cat:!$('ct').value||catOf(s.uni)===$('ct').value).filter(s=>!mi||(mi==='nofp'?noFp(s):!isMail(s.mail))).filter(s=>!q||(s.name+' '+s.fp+' '+(s.nid||'')+' '+s.phone+' '+(s.extraPhones||[]).join(' ')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'))};
@@ -882,14 +882,15 @@ if(!document.getElementById('stpcss')){const st=document.createElement('style');
 .stp .st-active{color:#2b8a3e}.stp .st-seconded{color:#1971c2}.stp .st-dropped{color:#c92a2a}.stp .st-evacuated{color:#495057}
 @media(max-width:600px){.stp .fgrid{grid-template-columns:1fr 1fr}.stp .c{padding:10px}.stp .c>h2{margin:-10px -10px 12px}}`;document.head.appendChild(st)}
 async function edit(student,pre,regId){
+  const sec=pre?._cat||(CURTAB.startsWith('c_')?CURTAB.slice(2):'');
   let openedId=student?student.id:null;
-  const back=()=>{const x=S.find(v=>v.id===openedId);if(x)return edit(x);if(!openedId)return edit(null,pre,regId);NAV.pop();return NAV.length?NAV[NAV.length-1].redo():home()};
+  const back=()=>{CURTAB=sec?'c_'+sec:'st';const x=S.find(v=>v.id===openedId);if(x)return edit(x);if(!openedId)return edit(null,pre,regId);NAV.pop();return NAV.length?NAV[NAV.length-1].redo():home()};
   track('edit:'+(openedId||'new'),back);
   if(student){const fresh=await one('students',student.id);if(fresh){Object.assign(student,fresh)}}
   const s=student?JSON.parse(JSON.stringify(student)):{id:'n'+Date.now(),name:'',fp:'',phone:'',address:'',uni:'',system:'old',year:1,months:12,start:'',end:'',fee:0,rotations:[],pays:{},evacuated:false,status:'active',...(pre||{})};
-  const cat=s._cat||'';delete s._cat;
-  if(cat==='menoufia'&&!s.uni)s.uni='جامعة المنوفية';
-  if(cat==='gov'&&!s.periods)s.periods=[{start:'',end:''}];
+  delete s._cat;const cat=sec==='other'?'':sec;
+  if(!student&&cat==='menoufia'&&!s.uni)s.uni='جامعة المنوفية';
+  if(!student&&cat==='gov'&&!s.periods)s.periods=[{start:'',end:''}];
   if(student)s.months=durOf(s);
   const pickF=x=>JSON.stringify({name:x.name,fp:x.fp,phone:x.phone,ex:x.extraPhones||[],address:x.address,uni:x.uni,nid:x.nid||'',uniName:x.uniName||'',system:x.system,year:x.year,months:x.months,start:x.start,end:x.end,fee:x.fee,status:x.status,rotations:x.rotations||[],periods:x.periods||[],pays:x.pays||{},suspended:!!x.suspended});
   const orig0=student?pickF(s):'';
@@ -988,7 +989,7 @@ async function edit(student,pre,regId){
   const draw=()=>{
     const gov=isGov(s),hide=gov?' style="display:none"':'';
     if(gov&&!s.periods?.length)s.periods=[{start:s.start||'',end:s.end||''}];
-    page('st',()=>card(esc(s.name||'طبيب جديد')+(student?' <span class="bdg st-'+stOf(s)+'">'+stName(s)+'</span>':'')+(s.suspended?' <span class="warn" style="background:#fff;border-radius:10px;padding:1px 8px">(الحساب موقوف)</span>':''),`<div class="row fgrid">${F.map(([k,l,t])=>`<label${k==='start'||k==='end'?hide:''}>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(k==='extra'?(s.extraPhones||[]).join(' - '):s[k]||'')}"></label>`).join('')}
+    page(sec?'c_'+sec:'st',()=>card(esc(s.name||'طبيب جديد')+(student?' <span class="bdg st-'+stOf(s)+'">'+stName(s)+'</span>':'')+(s.suspended?' <span class="warn" style="background:#fff;border-radius:10px;padding:1px 8px">(الحساب موقوف)</span>':''),`<div class="row fgrid">${F.map(([k,l,t])=>`<label${k==='start'||k==='end'?hide:''}>${l}<input id="f_${k}" type="${t||'text'}" value="${esc(k==='extra'?(s.extraPhones||[]).join(' - '):s[k]||'')}"></label>`).join('')}
       <label><span id="l_uni">${(s.uni?catOf(s.uni):cat)==='out'?'الدولة':'الجامعة'}</span><select id="f_uni">${opts(['',...new Set([...(cat?catUnis(cat,[...L.unis,...UNIS]):L.unis),s.uni].filter(Boolean))],s.uni)}</select></label>${btn('＋',addUni)}
       <label id="w_uniName" style="${(s.uni?catOf(s.uni):cat)==='out'?'':'display:none'}">اسم جامعة البكالوريوس<input id="f_uniName" value="${esc(s.uniName||'')}"></label>
       <label>الرقم القومي<input id="f_nid" inputmode="numeric" maxlength="14" value="${esc(s.nid||'')}"></label>
@@ -1447,7 +1448,7 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);if(await notify(part,'تذكير من الإدارة',text)==='fail')failed+=part.length}
     alert(failed?'متبعتش لـ '+failed+' طبيب.':'اتبعت ✓\nبيوصل بس للي مفعلين الإشعارات.')},'p')+'</div>'}
   const pay=kind==='paid'||kind==='unpaid';
-  page('rep',()=>card('التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],['rot','حسب الروتيشن'],['status','حسب حالة الطبيب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="rc">${opts([['','كل الفئات'],...FCATS],RCAT)}</select><select id="ru">${uniOpts(uni)}</select>${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='rot'?`<select id="rs">${opts([['','اجتاز ولا لأ'],['yes','اللي اجتاز بس'],['no','اللي متسجلش له اجتياز']],status)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
+  page(RLOCK?'c_'+RCAT:'rep',()=>card(RLOCK?'تقارير '+catLabel(RCAT):'التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],['rot','حسب الروتيشن'],['status','حسب حالة الطبيب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="rc" style="${RLOCK?'display:none':''}">${opts([['','كل الفئات'],...FCATS],RCAT)}</select><select id="ru">${uniOpts(uni,RCAT)}</select>${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='rot'?`<select id="rs">${opts([['','اجتاز ولا لأ'],['yes','اللي اجتاز بس'],['no','اللي متسجلش له اجتياز']],status)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;$('rc').onchange=()=>{RCAT=$('rc').value;$('ru').value='';go()};if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 /* ---------- accounts and import ---------- */
