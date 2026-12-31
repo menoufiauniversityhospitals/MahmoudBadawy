@@ -228,6 +228,8 @@ document.addEventListener('input',e=>{if(e.target.closest?.('#m'))DIRTY=true});
 // one colour per admin tab: light when closed, solid when open
 document.head.insertAdjacentHTML('beforeend','<style>'+Object.entries({home:['#e6f1fb','#0c447c','#185fa5'],st:['#e1f5ee','#085041','#0f6e56'],rep:['#faeeda','#633806','#854f0b'],fel:['#eeedfe','#3c3489','#534ab7'],users:['#faece7','#712b13','#993c1d']})
   .map(([k,[bg,fg,on]])=>`.adm nav button[data-k="${k}"]{background:${bg}!important;color:${fg}!important;border:0!important;border-bottom:3px solid ${on}!important}.adm nav button.p[data-k="${k}"]{background:${on}!important;color:#fff!important}`).join('')+'</style>');
+// light blue-grey background for the admin pages
+document.head.insertAdjacentHTML('beforeend','<style>body.adm{background:#f3f7f8!important}@media print{body.adm{background:#fff!important}}</style>');
 function shell(title,tabs,cur){
   
   document.body.className=title==='لوحة الأدمن'?'adm':'stu';
