@@ -498,7 +498,6 @@ async function adminStart(){
   if(ROLE==='admin')liveOff.push(db.collection('absEdits').where('seen','==',false).onSnapshot(sn=>{if(sn.size===ABSN)return;ABSN=sn.size;if(curKey()==='home')home()},e=>console.error('live absEdits',e)));
   // students added after publishing get the saved default (only missing ones, server time)
   if(synced&&ROLE==='admin')try{const nm=nextMonth(),t=await one('meta','dutyTemplate');if(t&&t.month===nm){const have=new Set((await all(db.collection('duties').where('month','==',nm))).map(d=>d.sid)),miss=S.filter(s=>stOf(s)==='active'&&inTraining(s,nm)&&!have.has(s.id));if(miss.length){const bt=db.batch();miss.slice(0,400).forEach(s=>bt.set(db.collection('duties').doc(s.id+'_'+nm),{sid:s.id,month:nm,group:t.group,duties:t.duties,auto:true}));await bt.commit()}}}catch(x){console.error('default duties',x)}
-  const dl=dupList();if(ROLE==='admin'&&dl.length)alert('تنبيه: فيه '+dl.length+' رقم وصل متكرر:\n'+dl.slice(0,10).map(a=>a[0].p.receipt+' ← '+a.map(x=>x.s.name+' ('+x.mo+')').join(' ، ')).join('\n')+(dl.length>10?'\n…':'')+'\nشوفيهم من التقارير ← إيصالات مكررة.');
 }
 const ALLTABS=()=>[['home','الرئيسية',home],['st','أطباء الامتياز',()=>students()],...FCATS.filter(([k])=>k!=='other'||S.some(x=>catKey(x)==='other')).map(([k,l])=>['c_'+k,l,()=>students('c_'+k)]),['req','الإيصالات',requests],['abs','الغياب',absences],['rep','التقارير',()=>{RCAT='';RLOCK=false;return report()}],['reg','التسجيل'+(REGN?' ('+REGN+')':''),registrations],['fel','الزمالة',()=>fellowsPage()],['users','المستخدمين',()=>usersPage()]];
 const TABS=()=>PERMS.fp&&ROLE==='staff'?[['abs','رفع البصمة',fpPage],['fel','تقارير الحضور',()=>fpReport()],['rep','تقارير الأطباء',()=>fpInterns()]]:ALLTABS().filter(([k])=>ROLE==='admin'||(k==='home'||k.startsWith('c_')?PERMS.st:PERMS[k]));
@@ -1498,7 +1497,7 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);if(await notify(part,'تذكير من الإدارة',text)==='fail')failed+=part.length}
     alert(failed?'متبعتش لـ '+failed+' طبيب.':'اتبعت ✓\nبيوصل بس للي مفعلين الإشعارات.')},'p')+'</div>'}
   const pay=kind==='paid'||kind==='unpaid';
-  page(RLOCK?'c_'+RCAT:'rep',()=>card(RLOCK?'تقارير '+catLabel(RCAT):'التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['never','لم يدفعوا أي إيصال من بداية التدريب'],['nopw','لم يعملوا كلمة سر'],['ending','تدريبهم هيخلص خلال 30 يوم'],['paid','الدافعين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],...(!RCAT||RCAT==='out'?[['outsys','خارج الجمهورية (النظام الجديد والقديم)']]:[]),['rot','حسب الروتيشن'],['status','حسب حالة الطبيب'],['dups','إيصالات مكررة'],['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],['noduty','لم يسجلوا نبطشيات (النشطين)']],kind)}</select><input type="month" id="rmo" value="${month}"><select id="rc" style="${RLOCK||kind==='outsys'?'display:none':''}">${opts([['','كل الفئات'],...FCATS],RCAT)}</select><select id="ru">${uniOpts(uni,kind==='outsys'?'out':RCAT)}</select>${kind==='outsys'?`<select id="rs">${opts([['','النظامين'],['new','النظام الجديد'],['old','النظام القديم']],status)}</select>`:''}${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='rot'?`<select id="rs">${opts([['','اجتاز ولا لأ'],['yes','اللي اجتاز بس'],['no','اللي متسجلش له اجتياز']],status)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
+  page(RLOCK?'c_'+RCAT:'rep',()=>card(RLOCK?'تقارير '+catLabel(RCAT):'التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','المسددين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],...(!RCAT||RCAT==='out'?[['outsys','خارج الجمهورية (النظام الجديد والقديم)']]:[]),['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],...(kind==='ending'?[['ending','تدريبهم هيخلص خلال 30 يوم']]:[])],kind)}</select><input type="month" id="rmo" value="${month}"><select id="rc" style="${RLOCK||kind==='outsys'?'display:none':''}">${opts([['','كل الفئات'],...FCATS],RCAT)}</select><select id="ru">${uniOpts(uni,kind==='outsys'?'out':RCAT)}</select>${kind==='outsys'?`<select id="rs">${opts([['','النظامين'],['new','النظام الجديد'],['old','النظام القديم']],status)}</select>`:''}${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='rot'?`<select id="rs">${opts([['','اجتاز ولا لأ'],['yes','اللي اجتاز بس'],['no','اللي متسجلش له اجتياز']],status)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;$('rc').onchange=()=>{RCAT=$('rc').value;$('ru').value='';go()};if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 /* ---------- accounts and import ---------- */
@@ -2197,6 +2196,42 @@ async function newStaffLogin(name,data,pw){
   await db.collection('staff').doc(cred.user.uid).set({name,...data});
   await db.collection('fpmap').doc(name).set({email});
 }
+// users page layout: one "new user" button, type filters, the users table drawn as cards (still a table, so print / Excel keep working)
+if(!document.getElementById('upcss')){const st=document.createElement('style');st.id='upcss';st.textContent=`
+.up .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.up .chips button,.up .add{padding:8px 16px;border-radius:10px;border:1px solid #b8c4c8;background:#fff;color:#14262b;font-weight:bold;cursor:pointer}
+.up .chips button.on,.up .add{background:#0b7285;border-color:#0b7285;color:#fff}.up .add{width:100%}.up #uq{width:100%;box-sizing:border-box;padding:10px;margin-top:8px;border:1px solid #b8c4c8;border-radius:10px}
+.up .ul>.tw>table,.up .ul>.tw>table>tbody{display:block;width:100%}.up .ul>.tw>table>thead{display:none}
+.up .ul>.tw>table>tbody>tr{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;border:1px solid #d5e0e3;border-radius:12px;padding:10px;margin-bottom:8px;background:#fff;color:#14262b}
+.up .ul>.tw>table>tbody>tr>td{border:0;padding:0;text-align:right}.up .ul>.tw>table>tbody>tr>td.sn{display:none}
+.up .ul>.tw>table>tbody>tr>td:nth-child(2){flex:1;font-weight:bold;font-size:16px}
+.up .ul>.tw>table>tbody>tr::before{content:attr(data-type);order:0;margin-left:4px;padding:1px 10px;border-radius:12px;background:#e3f2f5;color:#0b7285;font-size:12px}
+.up .ul>.tw>table>tbody>tr>td:nth-child(3),.up .ul>.tw>table>tbody>tr>td:nth-child(4){flex-basis:100%}
+.up .ul>.tw>table>tbody>tr>td:nth-child(4)>button{margin:4px 0 0 6px}.up .ul>.tw>table>tbody>tr>td:nth-child(4)>button.d{float:left}
+@media print{.up .chips,.up .add,.up #uq{display:none}}`;document.head.appendChild(st)}
+function decorateUsers(U){
+  const m=$('m');m.classList.add('up');
+  const [coord,fp,user,list]=m.querySelectorAll(':scope>.c');if(!list)return;
+  const forms=[coord,fp,user],chips=(items,pick)=>{const d=document.createElement('div');d.className='chips noprint';
+    items.forEach(([label,val])=>{const b=document.createElement('button');b.textContent=label;b.onclick=()=>{[...d.children].forEach(x=>x.classList.toggle('on',x===b));pick(val)};d.append(b)});return d};
+  forms.forEach(c=>c.style.display='none');
+  const types=chips([['صلاحيات أقسام','perms'],['أدمن كامل','full'],['منسق روتيشن','coord'],['مسئول البصمة','fp']],v=>{
+    forms.forEach(c=>c.style.display='none');(v==='coord'?coord:v==='fp'?fp:user).style.display='';
+    if($('ufull'))$('ufull').checked=v==='full'});
+  types.hidden=true;types.style.display='none';
+  const add=document.createElement('button');add.className='add noprint';add.textContent='＋ مستخدم جديد';
+  add.onclick=()=>{const open=types.style.display==='none';types.style.display=open?'':'none';if(!open){forms.forEach(c=>c.style.display='none');[...types.children].forEach(x=>x.classList.remove('on'))}};
+  list.classList.add('ul');
+  const rows=[...list.querySelectorAll(':scope>.tw>table>tbody>tr')],kind=u=>u.full?'أدمن':u.fp?'بصمة':u.rots?'منسق':'أقسام';
+  rows.forEach((r,i)=>r.dataset.type=kind(U[i]));
+  let type='';const q=document.createElement('input');q.id='uq';q.placeholder='بحث بالاسم';q.className='noprint';
+  const filter=()=>rows.forEach((r,i)=>r.style.display=(!type||r.dataset.type===type)&&U[i].name.includes(q.value.trim())?'':'none');
+  q.oninput=filter;
+  const bar=chips([['','الكل'],['أدمن','أدمن'],['منسق','منسقين'],['بصمة','بصمة'],['أقسام','أقسام']].map(([v,l],i)=>i?[l+' '+U.filter(u=>kind(u)===v).length,v]:['الكل '+U.length,'']),v=>{type=v;filter()});
+  bar.firstChild.classList.add('on');
+  // the permissions editor opens inside the card of the user being edited
+  rows.forEach(r=>r.addEventListener('click',e=>{if(e.target.textContent.trim()==='تعديل الصلاحيات')r.lastElementChild.append($('pedit'))},true));
+  m.prepend(add,types,coord,fp,user,q,bar,list);
+}
 async function usersPage(){
   track('users',usersPage);
   const U=(await all(db.collection('staff'))).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
@@ -2241,6 +2276,7 @@ async function usersPage(){
         const pw=prompt('كلمة السر الجديدة لـ '+u.name+':');if(pw===null||badPw(pw))return;
         await newStaffLogin(u.name,u.full?{full:true}:u.rots?{rots:u.rots,pass:!!u.pass,must:true}:u.fp?{fp:true,perms:u.perms}:{perms:u.perms||{}},pw);await db.collection('staff').doc(u.id).delete();alert('اتغيرت ✓\nكلمة السر: '+pw);await usersPage()})
       +btn('حذف',async()=>{if(!confirm('حذف المستخدم '+u.name+'؟'))return;await db.collection('staff').doc(u.id).delete();await db.collection('fpmap').doc(u.name).delete();await usersPage()},'d')])))+'<div id="pedit"></div>');
+  decorateUsers(U);
 }
 async function fellowStaffStart(){
   NAV=[];STV=null;
