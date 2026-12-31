@@ -225,10 +225,13 @@ async function goBack(){
   if(DIRTY&&/^(edit|co)/.test(curKey())&&!confirm('فيه تعديلات ممكن تكون متحفظتش. ترجع من غير حفظ؟'))return;
   NAV.pop();DIRTY=false;await NAV[NAV.length-1].redo()}
 document.addEventListener('input',e=>{if(e.target.closest?.('#m'))DIRTY=true});
+// one colour per admin tab: light when closed, solid when open
+document.head.insertAdjacentHTML('beforeend','<style>'+Object.entries({home:['#e6f1fb','#0c447c','#185fa5'],st:['#e1f5ee','#085041','#0f6e56'],rep:['#faeeda','#633806','#854f0b'],fel:['#eeedfe','#3c3489','#534ab7'],users:['#faece7','#712b13','#993c1d']})
+  .map(([k,[bg,fg,on]])=>`.adm nav button[data-k="${k}"]{background:${bg}!important;color:${fg}!important;border:0!important;border-bottom:3px solid ${on}!important}.adm nav button.p[data-k="${k}"]{background:${on}!important;color:#fff!important}`).join('')+'</style>');
 function shell(title,tabs,cur){
   
   document.body.className=title==='لوحة الأدمن'?'adm':'stu';
-  $('app').innerHTML=`<header><b>${esc(title)}</b>${btn('خروج',()=>auth.signOut())}</header><div class="wrap"><nav>${tabs.map(([k,l,fn])=>btn(l,fn,k===cur?'p':'')).join('')}</nav><main id="m"></main></div>`+(NAV.length>1?'<div class="noprint" id="backBtn" style="position:fixed;bottom:14px;left:14px;z-index:50">'+btn('→ رجوع',goBack)+'</div>':'');
+  $('app').innerHTML=`<header><b>${esc(title)}</b>${btn('خروج',()=>auth.signOut())}</header><div class="wrap"><nav>${tabs.map(([k,l,fn])=>btn(l,fn,k===cur?'p':'').replace('<button ','<button data-k="'+k+'" ')).join('')}</nav><main id="m"></main></div>`+(NAV.length>1?'<div class="noprint" id="backBtn" style="position:fixed;bottom:14px;left:14px;z-index:50">'+btn('→ رجوع',goBack)+'</div>':'');
   const bb=document.querySelector('#backBtn button');if(bb)bb.style.cssText='padding:12px 22px;border-radius:28px;border:0;background:#14262b;color:#fff;font-weight:bold;box-shadow:0 3px 10px #0005;cursor:pointer';
 }
 const card=(title,html)=>`<div class="c"><h2>${title}</h2>${html}</div>`;
