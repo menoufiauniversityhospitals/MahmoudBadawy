@@ -556,14 +556,10 @@ const plusDays=n=>new Date(Date.parse(today())+n*864e5).toISOString().slice(0,10
 const endingSoon=()=>activeOnly().filter(s=>s.end&&s.end>=today()&&s.end<=plusDays(30)).sort((a,b)=>a.end.localeCompare(b.end));
 function missingMonths(s){const out=[];if(!s.start||!s.end||exempt(s))return out;for(let m=s.start.slice(0,7);m<=s.end.slice(0,7)&&out.length<36;m=addMonth(m,1))if(!s.pays?.[m])out.push(m);return out}
 async function homeExtra(){
-  const month=thisMonth();let over='—';
-  try{const sts=activeOnly(),lo=sts.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
-    const[mon,day]=await Promise.all([all(db.collection('absences').where('month','>=',lo.slice(0,7)).where('month','<=',month)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
-    over=absOver(sts,month,mon,day).length}catch(e){console.error('home',e)}
   if(ROLE==='admin')try{ABSN=(await all(db.collection('absEdits').where('seen','==',false))).length}catch(e){console.error('absEdits',e)}
   if(curKey()!=='home'||document.getElementById('homeX'))return;
   if(ROLE==='admin'&&ABSN)$('m').insertAdjacentHTML('afterbegin','<div class="c"><b class="warn">⚠ مسئول البصمة عدّل الغياب ('+ABSN+' تعديل جديد)</b><div class="row">'+btn('شوف التعديلات',absEditsView,'p')+'</div></div>');
-  $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="row noprint">'+btn('تعدوا حد الغياب: '+over,()=>report('abslimit'))+btn('تدريبهم هيخلص خلال 30 يوم: '+endingSoon().length,()=>report('ending'))+btn('رسائل جديدة: '+(window.unreadChats?.()||0),()=>window.openInbox?.())+btn('💾 نسخة احتياطية',backup)+btn('♻️ استرجاع نسخة',restoreBackup)+btn('📜 سجل التعديلات',auditView)+(ROLE==='admin'?btn('✏️ تعديلات مسئول البصمة',absEditsView):'')+'</div>');
+  $('m').insertAdjacentHTML('beforeend','<div id="homeX" class="row noprint">'+btn('تدريبهم هيخلص خلال 30 يوم: '+endingSoon().length,()=>report('ending'))+btn('💾 نسخة احتياطية',backup)+btn('♻️ استرجاع نسخة',restoreBackup)+btn('📜 سجل التعديلات',auditView)+(ROLE==='admin'?btn('✏️ تعديلات مسئول البصمة',absEditsView):'')+'</div>');
 }
 const saveLists=()=>db.collection('meta').doc('lists').set({unis:L.unis,rots:L.rots});
 const active=()=>S.filter(s=>!s.evacuated);
@@ -598,9 +594,8 @@ const noFp=s=>!String(s.fp||'').trim();   // student with no fingerprint number
 function home(){
   RCAT='';RLOCK=false;
   track('home',home);
-  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طبيب جديد',newDoctor,'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('📄 شهادات وإفادات',()=>papersPage(),'p')}${ROLE==='admin'?btn('📥 استيراد الجامعات الحكومية',()=>govImport()):''}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}${ROLE==='admin'?btn('🔒 تأمين كلمات السر',securePasswords)+btn('تحميل كشف كلمات السر',exportPws):''}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['أطباء الامتياز الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
+  page('home',()=>`<div class="row noprint">${btn('＋ تسجيل طبيب جديد',newDoctor,'p')}${btn('طلبات التسجيل'+(REGN?' ('+REGN+')':''),registrations)}${btn('📄 شهادات وإفادات',()=>papersPage(),'p')}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}${ROLE==='admin'?btn('🔒 تأمين كلمات السر',securePasswords):''}</div><div class="row">${[['إيصالات مستنية',R.length,requests],['طلبات تسجيل جديدة',REGN,registrations],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'})],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid')],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended')],['أطباء الامتياز الحاليين (النشطين)',activeOnly().length,()=>students()],['تسجيل نبطشيات الشهر الجديد',nextMonth(),dutiesPage]].map(([l,n,f])=>`<div class="c"><div>${l}</div><div class="num">${n}</div>${btn('فتح',f)}</div>`).join('')}</div>`
   +(S.length?'':card('البداية','<p>مفيش أطباء لسه. دوس "＋ تسجيل طبيب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
-  $('m').insertAdjacentHTML('beforeend',card('أطباء الامتياز حسب نوع الجامعة (النشطين)','<div class="row">'+FCATS.map(([k,l])=>btn(l+': '+activeOnly().filter(x=>catKey(x)===k).length,()=>students('c_'+k))).join('')+'</div>'+(ROLE==='admin'?'<div class="row noprint">'+btn('⚙️ تصنيف الجامعات',uniCatsPage,'p')+btn('🏥 أقسام المستشفى',deptsPage,'p')+btn('🔄 تحديث قوايم المنسقين',refreshRoster,'p')+'</div>':'')));
   homeExtra();
 }
 function dutiesPage(){
@@ -740,9 +735,9 @@ const curRotName=s=>{const t=today(),r=(s.rotations||[]).find(r=>r.start&&r.end&
 // real .xlsx: serial, name, university, current rotation, start, end, status — for exactly the students shown (status / university / search filters apply)
 async function exportStudents(list,ev){
   if(!list.length)return alert('مفيش أطباء في القايمة دي.');
-  const X=await loadXLSX(),head=['م','اسم الطبيب','الرقم القومي','الجامعة','جامعة البكالوريوس (خارج الجمهورية)','الروتيشن الحالي','بداية الامتياز','نهاية الامتياز','حالة الطبيب'];
-  const ws=X.utils.aoa_to_sheet([head,...list.map((s,i)=>[i+1,s.name||'',s.nid||'',s.uni||'',s.uniName||'',curRotName(s),dmy(s.start),dmy(s.end),stName(s)])]);
-  ws['!cols']=[{wch:6},{wch:32},{wch:18},{wch:34},{wch:34},{wch:22},{wch:16},{wch:16},{wch:14}];
+  const X=await loadXLSX(),head=['م','اسم الطبيب','رقم البصمة','الرقم القومي','الجامعة','جامعة البكالوريوس (خارج الجمهورية)','الروتيشن الحالي','بداية الامتياز','نهاية الامتياز','حالة الطبيب'];
+  const ws=X.utils.aoa_to_sheet([head,...list.map((s,i)=>[i+1,s.name||'',String(s.fp||''),s.nid||'',s.uni||'',s.uniName||'',curRotName(s),dmy(s.start),dmy(s.end),stName(s)])]);
+  ws['!cols']=[{wch:6},{wch:32},{wch:14},{wch:18},{wch:34},{wch:34},{wch:22},{wch:16},{wch:16},{wch:14}];
   const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};X.utils.book_append_sheet(wb,ws,'أطباء الامتياز');
   X.writeFile(wb,'students-'+(ev||'current')+'-'+today()+'.xlsx');
 }
@@ -1449,15 +1444,15 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     const lg=await all(db.collection('logins')),has=new Set(lg.map(l=>l.sid)),temp=new Set(lg.filter(l=>l.must).map(l=>l.sid));
     head=['الاسم','رقم البصمة','الجامعة','الموبايل','الحالة','تنبيه'];
     rows=list.filter(s=>temp.has(s.id)||!has.has(s.id)).map(s=>[esc(s.name),esc(s.fp),esc(s.uni),esc(s.phone),has.has(s.id)?'لسه معملش كلمة سر':'ملوش حساب',btn('واتساب',()=>{let n=String(s.phone||'').replace(/\D/g,'');if(!n)return alert('لا يوجد رقم.');if(n[0]==='0')n='2'+n;window.open('https://wa.me/'+n+'?text='+encodeURIComponent('السلام عليكم د/ '+s.name+'، نرجو الدخول على برنامج أطباء الامتياز وعمل كلمة سر جديدة. شكرًا.'),'_blank')})])}
-  if(kind==='ending'){head=['الاسم','الجامعة','الموبايل','النهاية','شهور بدون إيصال',''];
-    rows=endingSoon().filter(inUni).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),dmy(s.end),missingMonths(s).join('، ')||'✔ مسدد',btn('فتح',()=>edit(s))])}
+  if(kind==='ending'){head=['الاسم','رقم البصمة','الجامعة','الموبايل','النهاية','شهور بدون إيصال',''];
+    rows=endingSoon().filter(inUni).map(s=>[esc(s.name),esc(s.fp||'—'),esc(s.uni),esc(s.phone),dmy(s.end),missingMonths(s).join('، ')||'✔ مسدد',btn('فتح',()=>edit(s))])}
   if(kind==='uni'){head=['الجامعة','العدد'];const al=activeOnly().filter(inUni),c={};al.forEach(s=>c[s.uni||'—']=(c[s.uni||'—']||0)+1);rows=Object.entries(c).map(([u,n])=>[esc(u),n]);foot=`<b>الإجمالي (النشطين فقط): ${al.length}</b>`}
   // interns from outside the country, filtered by old / new system (the filter arrives in `status`)
-  if(kind==='outsys'){head=['الاسم','الدولة','الجامعة','النظام','تاريخ الاستلام','تاريخ الانتهاء','الروتيشن الحالي'];
+  if(kind==='outsys'){head=['الاسم','رقم البصمة','الدولة','الجامعة','النظام','تاريخ الاستلام','تاريخ الانتهاء','الروتيشن الحالي'];
     const out=activeOnly().filter(s=>catKey(s)==='out'&&(!uni||s.uni===uni)).sort(by),isNew=s=>s.system==='new';
-    rows=out.filter(s=>status==='new'?isNew(s):status==='old'?!isNew(s):true).map(s=>[esc(s.name),esc(s.uni),esc(s.uniName||'—'),isNew(s)?'جديد':'قديم',dmy(s.start),dmy(s.end),curRot(s)]);
+    rows=out.filter(s=>status==='new'?isNew(s):status==='old'?!isNew(s):true).map(s=>[esc(s.name),esc(s.fp||'—'),esc(s.uni),esc(s.uniName||'—'),isNew(s)?'جديد':'قديم',dmy(s.start),dmy(s.end),curRot(s)]);
     foot='<b>إجمالي خارج الجمهورية (النشطين): '+out.length+' · جديد: '+out.filter(isNew).length+' · قديم: '+out.filter(s=>!isNew(s)).length+'</b>'}
-  if(kind==='all'){head=['الاسم','الجامعة','البداية','النهاية'];rows=list.map(s=>[esc(s.name),esc(s.uni),dmy(s.start),dmy(s.end)])}
+  if(kind==='all'){head=['الاسم','رقم البصمة','الجامعة','البداية','النهاية'];rows=list.map(s=>[esc(s.name),esc(s.fp||'—'),esc(s.uni),dmy(s.start),dmy(s.end)])}
   let rotNames=[],rotSel='';
   if(kind==='rot'){head=['الروتيشن','الاسم','رقم البصمة','الموبايل','الجامعة','بداية الروتيشن','نهاية الروتيشن','الاجتياز'];
     const done=new Set((await all(db.collection('passed')).catch(()=>[])).map(x=>x.id));
@@ -1465,14 +1460,14 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     rotNames=[...new Set([...ROTS,...all_.map(x=>x.r.name)])];rotSel=rotNames.includes(exc)?exc:'';
     rows=all_.filter(x=>!rotSel||x.r.name===rotSel).sort((a,b)=>a.r.name.localeCompare(b.r.name,'ar')||a.s.name.localeCompare(b.s.name,'ar')).map(({s,r})=>[esc(r.name),esc(s.name),esc(s.fp),esc(s.phone),esc(s.uni),dmy(r.start),dmy(r.end),done.has(passId(s.id,r.start))?'✔ اجتاز':'✘ لم يسجل'])
     if(status==='yes'||status==='no')rows=rows.filter(x=>x[7].startsWith(status==='yes'?'✔':'✘'))}
-  if(kind==='status'){head=['الاسم','الجامعة','الموبايل','الحالة'];const base=S.filter(inUni);rows=base.filter(s=>!status||stOf(s)===status).sort(by).map(s=>[esc(s.name),esc(s.uni),esc(s.phone),stName(s)]);foot='<b>'+STATUS.map(([k,l])=>l+': '+base.filter(s=>stOf(s)===k).length).join(' · ')+'</b>'}
-  if(kind==='dups'){head=['رقم الوصل','الطبيب','الجامعة','الشهر','التاريخ','المبلغ',''];const g=dupList().map(a=>a.filter(x=>inUni(x.s))).filter(a=>a.length);
-    rows=g.flatMap(a=>a.map(x=>[esc(x.p.receipt),esc(x.s.name),esc(x.s.uni),x.mo,dmy(x.p.date),money(x.p.amount),btn('فتح',()=>edit(x.s))]));foot='<b>عدد الأرقام المكررة: '+g.length+'</b>'}
-  if(kind==='abslimit'){head=['الطبيب','الجامعة','الموبايل','الحالة','الروتيشن','صباحي','نبطشيات','الإجمالي','الحد','الزيادة',''];
+  if(kind==='status'){head=['الاسم','رقم البصمة','الجامعة','الموبايل','الحالة'];const base=S.filter(inUni);rows=base.filter(s=>!status||stOf(s)===status).sort(by).map(s=>[esc(s.name),esc(s.fp||'—'),esc(s.uni),esc(s.phone),stName(s)]);foot='<b>'+STATUS.map(([k,l])=>l+': '+base.filter(s=>stOf(s)===k).length).join(' · ')+'</b>'}
+  if(kind==='dups'){head=['رقم الوصل','الطبيب','رقم البصمة','الجامعة','الشهر','التاريخ','المبلغ',''];const g=dupList().map(a=>a.filter(x=>inUni(x.s))).filter(a=>a.length);
+    rows=g.flatMap(a=>a.map(x=>[esc(x.p.receipt),esc(x.s.name),esc(x.s.fp||'—'),esc(x.s.uni),x.mo,dmy(x.p.date),money(x.p.amount),btn('فتح',()=>edit(x.s))]));foot='<b>عدد الأرقام المكررة: '+g.length+'</b>'}
+  if(kind==='abslimit'){head=['الطبيب','رقم البصمة','الجامعة','الموبايل','الحالة','الروتيشن','صباحي','نبطشيات','الإجمالي','الحد','الزيادة',''];
     const sts=activeOnly().filter(inUni).sort(by),lo=sts.flatMap(s=>(s.rotations||[]).filter(r=>r.start&&r.end&&r.start<=month+'-31'&&r.end>=month+'-01').map(r=>r.start)).concat(month+'-01').sort()[0];
     const[mon,day]=await Promise.all([all(db.collection('absences').where('month','>=',lo.slice(0,7)).where('month','<=',month)),all(db.collection('absences').where('date','>=',lo).where('date','<=',month+'-31'))]);
     const allOver=absOver(sts,month,mon,day).sort((a,b)=>b.excess-a.excess),out=allOver.filter(o=>exc==='1'?o.excess===1:exc==='2'?o.excess===2:exc==='3'?o.excess>=3:true),cn=f=>allOver.filter(f).length;
-    rows=out.map(o=>[esc(o.s.name),esc(o.s.uni),esc(o.s.phone),stName(o.s),esc(o.label),o.am,o.duty,'<b class="warn">'+(o.am+o.duty)+'</b>',o.limit+(o.n?' ('+o.n+' شهور)':''),'<b class="warn">+'+o.excess+'</b>',btn('فتح',()=>edit(o.s))]);
+    rows=out.map(o=>[esc(o.s.name),esc(o.s.fp||'—'),esc(o.s.uni),esc(o.s.phone),stName(o.s),esc(o.label),o.am,o.duty,'<b class="warn">'+(o.am+o.duty)+'</b>',o.limit+(o.n?' ('+o.n+' شهور)':''),'<b class="warn">+'+o.excess+'</b>',btn('فتح',()=>edit(o.s))]);
     foot='<b>إجمالي المتجاوزين: '+allOver.length+' · تجاوز يوم: '+cn(o=>o.excess===1)+' · تجاوز يومين: '+cn(o=>o.excess===2)+' · تجاوز 3 أيام فأكثر: '+cn(o=>o.excess>=3)+'</b><p>الحد المسموح: 4 أيام في روتيشن الشهرين و6 أيام في روتيشن الـ3 شهور (يومان في الشهر). العدد = غياب صباحي + نبطشيات. الشهري لو اتكتب بيتاخد، وإلا بيتحسب من الغياب اليومي. الروتيشن محسوب من أوله لحد آخر الشهر المختار.</p>'}
   if(kind==='duty'){head=['التاريخ','النوع','الاسم','رقم البصمة','الروتيشن'];rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))).flatMap(d=>d.duties.map(x=>{const st=S.find(s=>s.id===d.sid);return[x.date,x.type==='mid'?'ميد':'مبيت',st?.name||'',rotAt(st?.rotations,x.date),st?.fp||'']})).sort().map(([a,b,c,r,f])=>[dmy(a),b,esc(c),esc(f),esc(r)])}
   // per-student duty sheet: serial (auto, first column) / student / morning group / duty dates of the chosen month
