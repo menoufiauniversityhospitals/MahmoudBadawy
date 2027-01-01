@@ -2641,23 +2641,25 @@ async function fpReport(kind='intern',month=thisMonth()){
   const split=(sid,days,group)=>[wdays(group?AM_DAYS[group]||[]:days.map(d=>new Date(d+'T12:00:00').getDay())),field(sid,'am')];
   const gone=sid=>field(sid,'duty');
   const HEAD=['أيام الصباحي','غياب صباحي','النوبتجيات بالجدول','غياب النوبتجيات'],NONE='<span class="warn">مفيش جدول</span>';
-  const nights=d=>(d?.duties||[]).filter(x=>x.type==='mid'||x.type==='overnight').sort((a,b)=>a.date.localeCompare(b.date)).map(x=>+x.date.slice(8)+' ('+(x.type==='mid'?'ميد':'مبيت')+')').join('، ')||'—';
-  let head,rows;
+  const nights=d=>(d?.duties||[]).filter(x=>x.type==='mid'||x.type==='overnight').sort((a,b)=>a.date.localeCompare(b.date)).map(x=>dmy(x.date)+' ('+(x.type==='mid'?'ميد':'مبيت')+')');
+  let head,rows,slots=4;
+  const cells=d=>{const l=nights(d);return Array.from({length:slots},(_,i)=>l[i]||(!i&&!d?NONE:'—'))};
+  const setSlots=D=>{slots=Math.max(4,...D.map(d=>nights(d).length));return[...HEAD.slice(0,2),...Array.from({length:slots},(_,i)=>'نبطشية '+(i+1)),HEAD[3]]};
   if(kind==='intern'){
     const duty={};for(const d of await all(db.collection('duties').where('month','==',month)))duty[d.sid]=d;
-    head=['الاسم','رقم البصمة','الروتيشن',...HEAD];
+    head=['الاسم','رقم البصمة','الروتيشن',...setSlots(Object.values(duty))];
     rows=activeOnly().filter(x=>(!x.start||x.start<=dates[last-1])&&(!x.end||x.end>=dates[0])&&(!x.periods?.length||inTraining(x,month))).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>{
       const d=duty[x.id],rots=(x.rotations||[]).filter(r=>r.start&&r.end&&r.start<=dates[last-1]&&r.end>=dates[0]).map(r=>r.name).join(' ثم ');
       who[x.id]=x.name;
-      return[esc(x.name),esc(x.fp),esc(rots||'—'),...(d?split(x.id,[],d.group):[NONE,'—']),d?nights(d):NONE,gone(x.id)]});
+      return[esc(x.name),esc(x.fp),esc(rots||'—'),...(d?split(x.id,[],d.group):[NONE,'—']),...cells(d),gone(x.id)]});
   }else{
     const[F,D]=await Promise.all([all(db.collection('fellows')),all(db.collection('fellowDuties').where('month','==',month))]);
     const duty={};for(const d of D)duty[d.sid]=d;
-    head=['الاسم','رقم البصمة','القسم',...HEAD];
+    head=['الاسم','رقم البصمة','القسم',...setSlots(D)];
     rows=F.filter(x=>(!x.start||x.start<=dates[last-1])&&(!x.end||x.end>=dates[0])).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ar')).map(x=>{
       const d=duty[x.id];
       who[x.id]=x.name;
-      return[esc(x.name),esc(x.fp),esc(x.dept),...(d?split(x.id,(d.duties||[]).filter(v=>v.type==='day').map(v=>v.date).sort()):[NONE,'—']),d?nights(d):NONE,gone(x.id)]});
+      return[esc(x.name),esc(x.fp),esc(x.dept),...(d?split(x.id,(d.duties||[]).filter(v=>v.type==='day').map(v=>v.date).sort()):[NONE,'—']),...cells(d),gone(x.id)]});
   }
   async function saveTyped(){
     const changes={};
