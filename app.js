@@ -1150,7 +1150,7 @@ async function absences(month=thisMonth()){
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
   page('abs',()=>card('تسجيل غياب',`<div class="row"><label>بحث بالاسم أو البصمة<input id="asq" placeholder="اسم أو بصمة"></label><label>الطبيب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;const ref=db.collection('absences').doc(s.id+'_'+date+'_'+kind),had=(await ref.get()).exists;await ref.set({sid:s.id,date,kind});if(!had)await bumpMonth(s.id,date,kind,1);absNow();await absences(date.slice(0,7))},'p')}</div>`)
   +card('حساب الغياب من تقرير البصمة (Excel)','<p>ارفعي تقرير البصمة (xlsx أو xls أو csv) والبرنامج يحسب الغياب الصباحي والنبطشيات من جدول كل طبيب. هتشوفي النتيجة وتراجعيها قبل الحفظ.</p><input type="file" id="fpf" multiple accept=".xlsx,.xls,.csv"><p>تقدر تختار ملف الصباحي وملف النبطشيات مع بعض.</p><div id="fpbox"></div>')
-  +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label><label class="noprint">بحث بالاسم أو رقم البصمة<input id="aq" placeholder="اسم أو بصمة"></label><div id="abtbl">`+table(['الطبيب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await bumpMonth(x.sid,x.date,x.kind,-1);await absences(month)},'d')]))+'</div>'+exportBar()));
+  +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label><label class="noprint">بحث بالاسم أو رقم البصمة<input id="aq" placeholder="اسم أو بصمة"></label><div id="abtbl">`+table(['الطبيب','التاريخ','النوع','ملاحظة',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',esc(x.note||''),btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await bumpMonth(x.sid,x.date,x.kind,-1);await absences(month)},'d')]))+'</div>'+exportBar()));
   $('mo').onchange=e=>absences(e.target.value);
   // search by name or fingerprint: filters the absence report rows, and the student list in the register form
   const keys=a.map(x=>{const s=S.find(s=>s.id===x.sid);return((s?.name||'')+' '+(s?.fp||'')).toLowerCase()});
@@ -1178,17 +1178,22 @@ const parseDT=v=>{
   if(m=t.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm|ص|م)?/i)){let h=+m[1];const ap=(m[3]||'').toLowerCase();if((ap==='pm'||ap==='م')&&h<12)h+=12;if((ap==='am'||ap==='ص')&&h===12)h=0;mins=h*60+ +m[2]}
   return date||mins!=null?{date,mins}:null};
 // intern shift windows (minutes from midnight): [check-in], [check-out]; the night check-out is on the next day
-const SHIFT={am:{in:[480,600],out:[840,960]},mid:{in:[750,840],out:[1080,1170]},night:{in:[1080,1170],out:[420,540]}};
+const SHIFT={am:{in:[450,600],out:[840,990]},mid:{in:[750,855],out:[1080,1170]},night:{in:[1080,1170],out:[450,540]}};
+const SAME_PUNCH=15;   // punches this close together (minutes) count as one punch
 const hm=x=>pad(Math.floor(x/60))+':'+pad(x%60);
-// null = present; otherwise review=false when there is no punch at all (absent), true when one is missing or out of time
-function shiftCheck(kind,d,pun){
+// null = present. A single punch is an absence (single=true). review=true: two or more punches but out of time.
+// o.from / o.until keep the morning and night shifts of the same day apart; o.last = last date found in the file
+function shiftCheck(kind,d,pun,o={}){
   const t=pun[d]||[],nx=pun[addDay(d,1)]||[],night=kind==='night';
   if(t.includes(null))return null;
   const has=(a,[lo,hi])=>a.some(x=>x!=null&&x>=lo&&x<=hi);
   if(has(t,SHIFT[kind].in)&&has(night?nx:t,SHIFT[kind].out))return null;
-  const day=t.filter(x=>night?x>=960:kind==='mid'?x>=600&&x<=1260:x<1020),next=night?nx.filter(x=>x!=null&&x<=600):[];
+  const day=t.filter(x=>night?x>=(o.from||960):kind==='mid'?x>=600&&x<=1260:x<(o.until||1440)),next=night?nx.filter(x=>x!=null&&x<=600):[];
+  const all_=[...day,...next.map(x=>x+1440)].sort((x,y)=>x-y),count=all_.filter((x,i)=>!i||x-all_[i-1]>SAME_PUNCH).length;
+  // the file stops before the morning the night shift ends: the check-out cannot be judged
+  const cut=night&&!!o.last&&addDay(d,1)>o.last,single=count===1&&!cut;
   const list=a=>[...new Set(a)].sort((x,y)=>x-y).map(hm).join(' ، ');
-  return{review:!!(day.length+next.length),note:[list(day),next.length?'تاني يوم: '+list(next):''].filter(Boolean).join(' | ')};
+  return{review:count>0&&!single,single,note:[single?'بصمة واحدة':'',list(day),next.length?'تاني يوم: '+list(next):'',cut&&count?'الملف مفيهوش تاني يوم':''].filter(Boolean).join(' | ')};
 }
 // several reports (morning + duties) become one list of rows; later files are re-ordered by their column titles
 async function fpRows(files){
@@ -1306,10 +1311,12 @@ async function fpStart(files){
         computed.add(s.id+'|'+m);
         if(ex.includes(d))continue;
         const w=new Date(d+'T12:00:00').getDay();
-        const c=(AM_DAYS[du.group]||[]).includes(w)&&shiftCheck('am',d,pun);if(c)result.push({sid:s.id,name:s.name,date:d,kind:'am',...c})}
+        const nightToday=(du.duties||[]).some(x=>x.date===d&&x.type!=='mid');
+        const c=(AM_DAYS[du.group]||[]).includes(w)&&shiftCheck('am',d,pun,{until:nightToday?18*60:0});if(c)result.push({sid:s.id,name:s.name,date:d,kind:'am',...c})}
       for(const mo of months){const du=dd[s.id+'_'+mo];if(!du)continue;
         for(const x of du.duties||[]){if(x.date<lo||x.date>hi||ex.includes(x.date)||!inPeriod(s,x.date))continue;
-          const c=shiftCheck(x.type==='mid'?'mid':'night',x.date,pun);if(c)result.push({sid:s.id,name:s.name,date:x.date,kind:'duty',...c})}}}
+          const amToday=(AM_DAYS[du.group]||[]).includes(new Date(x.date+'T12:00:00').getDay());
+          const c=shiftCheck(x.type==='mid'?'mid':'night',x.date,pun,{from:amToday?17*60:0,last:dmax});if(c)result.push({sid:s.id,name:s.name,date:x.date,kind:'duty',...c})}}}
     result.sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.date.localeCompare(b.date)||a.kind.localeCompare(b.kind));
     const diff=new Map();
     for(const s of [...base.filter(x=>sids.has(x.id)),...fel.filter(x=>felIds.has(x.id))]){const key=fpKey(s.fp),other=[...(names[key]||[])].find(v=>!sameName(s.name,v));if(other)diff.set(s.id,[key,s.name,other])}
@@ -1339,7 +1346,7 @@ async function fpStart(files){
       }
       const ex0=await all(db.collection('absences').where('date','>=',months[0]+'-01').where('date','<=',months[months.length-1]+'-31'));
       const keep=new Map(ex0.map(x=>[x.id,x])),ops=[],newIds=new Set();
-      picked.forEach(p=>{const id=p.sid+'_'+p.date+'_'+p.kind;newIds.add(id);keep.set(id,{id,sid:p.sid,date:p.date,kind:p.kind});ops.push({ref:db.collection('absences').doc(id),data:{sid:p.sid,date:p.date,kind:p.kind,src:'fp'}})});
+      picked.forEach(p=>{const id=p.sid+'_'+p.date+'_'+p.kind;newIds.add(id);keep.set(id,{id,sid:p.sid,date:p.date,kind:p.kind});ops.push({ref:db.collection('absences').doc(id),data:{sid:p.sid,date:p.date,kind:p.kind,src:'fp',...(p.single?{note:'بصمة واحدة'}:{})}})});
       // records written by an earlier fingerprint import that no longer apply are removed; manual ones stay
       ex0.forEach(x=>{if(x.src==='fp'&&sids.has(x.sid)&&x.date>=from&&x.date<=to&&!newIds.has(x.id)){keep.delete(x.id);ops.push({ref:db.collection('absences').doc(x.id),del:true})}});
       if($('fc_sync').checked){const cnt={};[...keep.values()].forEach(x=>{const k=x.sid+'|'+x.date.slice(0,7);(cnt[k]=cnt[k]||{am:0,duty:0})[x.kind==='duty'?'duty':'am']++});
@@ -1351,7 +1358,7 @@ async function fpStart(files){
     sure.forEach(r=>{(sum[r.sid]=sum[r.sid]||{name:r.name,am:0,duty:0})[r.kind==='duty'?'duty':'am']++});
     $('fpout').innerHTML=`<p>الفترة: ${dmy(from)} ← ${dmy(to)} · بصمات مقروءة: ${n} · محسوبين: ${sids.size+felIds.size}</p>`+warns
       +(grp==='fel'?'':(sure.length?'<h3>ملخص</h3>'+table(['الطبيب','غياب صباحي','غياب نبطشيات'],Object.values(sum).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>[esc(x.name),x.am,x.duty])):'<p>مفيش غياب مؤكد في الفترة دي ✓</p>')
-      +[[sure,'الغياب: مفيش بصمة (شيل العلامة من أي يوم مش غياب)'],[doubt,'للمراجعة: بصمة ناقصة أو برة الميعاد (علّم على اللي تعتبره غياب)']].map(([l,h])=>l.length?'<h3>'+h+' ('+l.length+')</h3>'+table(['✓','البصمة','الاسم في البرنامج','الاسم في الملف','التاريخ','النوع','البصمات'],l.map(r=>[`<input type="checkbox" class="fck" data-i="${result.indexOf(r)}" ${r.review?'':'checked'}>`,esc(base.find(x=>x.id===r.sid)?.fp||'—'),esc(r.name),esc(fileName(r.sid)),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي',esc(r.note||'—')])):'').join(''))
+      +[[sure.filter(r=>!r.single),'الغياب: مفيش بصمة (شيل العلامة من أي يوم مش غياب)'],[sure.filter(r=>r.single),'بصمة واحدة: محسوبة غياب (شيل العلامة لو مش غياب)'],[doubt,'للمراجعة: بصمة برة الميعاد أو محتاجة مراجعة (علّم على اللي تعتبره غياب)']].map(([l,h])=>l.length?'<h3>'+h+' ('+l.length+')</h3>'+table(['✓','البصمة','الاسم في البرنامج','الاسم في الملف','التاريخ','النوع','البصمات'],l.map(r=>[`<input type="checkbox" class="fck" data-i="${result.indexOf(r)}" ${r.review?'':'checked'}>`,esc(base.find(x=>x.id===r.sid)?.fp||'—'),esc(r.name),esc(fileName(r.sid)),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي',esc(r.note||'—')])):'').join(''))
       +(doFel&&fel.length?`<h3>الزمالة (${felIds.size} متدرب محسوب)</h3>`
         +(felNone.length?`<p class="warn">مفيش لهم أي بصمة في الملف فمتحسبوش، راجعهم: ${short(felNone)}</p>`:'')
         +(felNoDuty.size?`<p class="warn">مفيش جدول مسجل فمتحسبوش: ${short([...felNoDuty])}</p>`:'')
