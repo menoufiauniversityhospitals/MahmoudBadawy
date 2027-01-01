@@ -1161,6 +1161,7 @@ const parseDT=v=>{
   if(/^\d{5}(\.\d+)?$/.test(t)){const n=+t,d=new Date(Math.round((n-25569)*86400000));return{date:d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate()),mins:n%1?Math.round((n%1)*1440)%1440:null}}
   if(m=t.match(/(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/))date=m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]);
   else if(m=t.match(/(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/))date=m[3]+'-'+pad(+m[2])+'-'+pad(+m[1]);
+  else if(m=t.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2})(?!\d)/)){const[d,mo]=+m[2]>12?[m[2],m[1]]:[m[1],m[2]];date='20'+m[3]+'-'+pad(+mo)+'-'+pad(+d)}
   if(date&&+date.slice(0,4)<1950)date=null; // time-only cells come out as 1899-12-30
   if(m=t.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm|ص|م)?/i)){let h=+m[1];const ap=(m[3]||'').toLowerCase();if((ap==='pm'||ap==='م')&&h<12)h+=12;if((ap==='am'||ap==='ص')&&h===12)h=0;mins=h*60+ +m[2]}
   return date||mins!=null?{date,mins}:null};
@@ -1182,7 +1183,8 @@ async function fpRows(files){
   const X=await loadXLSX(),head=r=>r.findIndex(x=>x.filter(c=>String(c).trim()).length>=2),clean=c=>String(c).trim();
   let all_=[],first=null;
   for(const file of files){
-    const wb=X.read(await file.arrayBuffer(),{type:'array',cellDates:true});let rows=[];
+    const wb=X.read(await file.arrayBuffer(),{type:'array',cellNF:true,raw:true});let rows=[];
+    wb.SheetNames.forEach(n=>Object.values(wb.Sheets[n]).forEach(c=>{if(c&&c.t==='n'&&c.z&&X.SSF.is_date(c.z))c.w=X.SSF.format(c.v<1?'hh:mm:ss':'yyyy-mm-dd hh:mm:ss',c.v)}));
     wb.SheetNames.forEach(n=>{rows=rows.concat(X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:'',dateNF:'yyyy-mm-dd hh:mm:ss'}))});
     const h=head(rows);if(h<0)continue;
     const names=rows[h].map(clean);
@@ -1196,9 +1198,12 @@ async function fpRows(files){
 // same person? compares the program name with the (often shortened) name stored on the fingerprint machine
 const nameWords=n=>String(n||'').replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/^\s*(د|دكتور|دكتوره)\s*[\/.]\s*/,'').replace(/(^|\s)(عبد|ابو)\s+/g,'$1$2').toLowerCase().split(/\s+/).filter(Boolean);
 function sameName(a,b){
-  const x=nameWords(a),y=nameWords(b);if(!x.length||!y.length)return true;
+  const x=nameWords(a).join(''),y=nameWords(b).join('');if(!x||!y)return true;
   const[s,l]=x.length<=y.length?[x,y]:[y,x];
-  return s[0]===l[0]&&(s.length<2||l[1].startsWith(s[1])||s[1].startsWith(l[1]));
+  // smallest edit distance between the short name and any beginning of the long one
+  let row=Array.from({length:l.length+1},(_,i)=>i);
+  for(let i=1;i<=s.length;i++){const next=[i];for(let k=1;k<=l.length;k++)next[k]=Math.min(row[k]+1,next[k-1]+1,row[k-1]+(s[i-1]===l[k-1]?0:1));row=next}
+  return Math.min(...row)<=(s.length<4?0:s.length<10?1:2);
 }
 async function fpStart(files){
   const box=$('fpbox');box.innerHTML='<p>جاري قراءة الملف…</p>';
@@ -1289,7 +1294,7 @@ async function fpStart(files){
     const diff=new Map();
     for(const s of [...base.filter(x=>sids.has(x.id)),...fel.filter(x=>felIds.has(x.id))]){const key=fpKey(s.fp),other=[...(names[key]||[])].find(v=>!sameName(s.name,v));if(other)diff.set(s.id,[key,s.name,other])}
     const fileName=sid=>{const s=base.find(x=>x.id===sid);return[...(names[fpKey(s?.fp)]||[])].join(' ، ')||'—'};
-    result.forEach(r=>{if(diff.has(r.sid))r.review=true});felRes.forEach(r=>{if(diff.has(r.sid))r.review=true});
+    result.forEach(r=>{const s=base.find(x=>x.id===r.sid);if(diff.has(r.sid)||!punches[fpKey(s?.fp)])r.review=true});felRes.forEach(r=>{if(diff.has(r.sid))r.review=true});
     const known=new Set([...S,...fel].map(s=>fpKey(s.fp)).filter(Boolean)),unk=Object.keys(punches).filter(k=>!known.has(k));
     const short=a=>esc(a.slice(0,12).join('، '))+(a.length>12?' …':'');
     const warns=(nmc===''?'<p class="warn">مفيش عمود اسم مختار، فمقارنة الأسماء ماتعملتش.</p>':'')
@@ -1297,13 +1302,13 @@ async function fpStart(files){
       +(bad?`<p class="warn">${bad} صف تاريخه مش مفهوم وتم تجاهله.</p>`:'')
       +(unk.length?`<p class="warn">${unk.length} رقم بصمة في الملف مش مربوط بأي طبيب: ${short(unk)}</p>`:'')
       +(noFp.length?`<p class="warn">أطباء من غير رقم بصمة (متحسبوش): ${short(noFp)}</p>`:'')
-      +(noPunch.length?`<p class="warn">أطباء مفيش لهم أي بصمة في الملف (هيتحسبوا غياب كامل، اتأكدي إن رقم البصمة صح): ${short(noPunch)}</p>`:'')
+      +(noPunch.length?`<p class="warn">أطباء مفيش لهم أي بصمة في الملف (غيابهم في "للمراجعة" ومش متعلم عليه): ${short(noPunch)}</p>`:'')
       +(noDuty.size?`<p class="warn">مفيش نبطشيات مسجلة فمتحسبوش: ${short([...noDuty])}</p>`:'')
       +(skipped?`<p>${skipped} طبيب حالتهم مش "نشط" (منتدب/منقطع) فمتحسبوش.</p>`:'');
     const save=async()=>{
       const picked=[...document.querySelectorAll('.fck')].filter(c=>c.checked).map(c=>result[+c.dataset.i]);
       const fpicked=[...document.querySelectorAll('.ffk')].filter(c=>c.checked).map(c=>felRes[+c.dataset.i]);
-      if(!confirm('حفظ '+picked.length+' يوم غياب امتياز و'+fpicked.length+' يوم غياب زمالة؟'))return;
+      if(!confirm((bad?'⚠️ فيه '+bad+' صف ماتقراش من الملف، والغياب ممكن يكون غلط.\n':'')+'حفظ '+picked.length+' يوم غياب امتياز و'+fpicked.length+' يوم غياب زمالة؟'))return;
       if(felIds.size){
         const old=await all(db.collection('fellowAbsences').where('date','>=',from).where('date','<=',to)),ids=new Set(fpicked.map(p=>p.sid+'_'+p.date+'_'+p.kind)),fops=[];
         const manual=new Set(old.filter(x=>x.src!=='fp').map(x=>x.id));
