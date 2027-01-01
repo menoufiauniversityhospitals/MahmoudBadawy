@@ -1184,7 +1184,7 @@ async function fpRows(files){
   let all_=[],first=null;
   for(const file of files){
     const wb=X.read(await file.arrayBuffer(),{type:'array',cellNF:true,raw:true});let rows=[];
-    wb.SheetNames.forEach(n=>Object.values(wb.Sheets[n]).forEach(c=>{if(c&&c.t==='n'&&c.z&&X.SSF.is_date(c.z))c.w=X.SSF.format(c.v<1?'hh:mm:ss':'yyyy-mm-dd hh:mm:ss',c.v)}));
+    wb.SheetNames.forEach(n=>Object.values(wb.Sheets[n]).forEach(c=>{if(c&&c.t==='n'&&c.z&&X.SSF.is_date(c.z))c.w=X.SSF.format(c.v<1?'hh:mm:ss':c.v%1?'yyyy-mm-dd hh:mm:ss':'yyyy-mm-dd',c.v)}));
     wb.SheetNames.forEach(n=>{rows=rows.concat(X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:'',dateNF:'yyyy-mm-dd hh:mm:ss'}))});
     const h=head(rows);if(h<0)continue;
     const names=rows[h].map(clean);
@@ -1247,12 +1247,15 @@ async function fpStart(files){
     const idc=$('fc_id').value,dtc=$('fc_dt').value;
     if(idc===''||dtc==='')return alert('اختاري عمود رقم البصمة وعمود التاريخ.');
     const tc=[$('fc_t1').value,$('fc_t2').value].filter(x=>x!=='');
+    if(!tc.length&&!rows.some(r=>parseDT(r[dtc])?.mins!=null))return alert('اختار عمود وقت الحضور وعمود وقت الانصراف الأول.');
     const punches={},names={},nmc=$('fc_nm').value;let dmin='',dmax='',bad=0,n=0;
     for(const r of rows){const id=fpKey(r[idc]),v=nmc===''?'':String(r[nmc]??'').trim();if(id&&v)(names[id]=names[id]||new Set()).add(v)}
     for(const r of rows){const id=fpKey(r[idc]);if(!id)continue;const a=parseDT(r[dtc]);if(!a||!a.date){bad++;continue}
       if(!dmin||a.date<dmin)dmin=a.date;if(!dmax||a.date>dmax)dmax=a.date;
-      const times=tc.map(i=>parseDT(r[i])?.mins).filter(x=>x!=null);
-      if(a.mins!=null)times.push(a.mins);
+      let times=tc.map(i=>parseDT(r[i])?.mins).filter(x=>x!=null);
+      // a night shift is written on one row (in 18:29, out 08:28): the check-out belongs to the next day
+      if(tc.length===2&&times.length===2&&times[0]>=16*60&&times[1]<times[0]){const nd=addDay(a.date,1),q=(punches[id]=punches[id]||{});(q[nd]=q[nd]||[]).push(times[1]);times=[times[0]];n++}
+      if(!tc.length&&a.mins!=null)times.push(a.mins);
       if(!tc.length&&a.mins==null)times.push(null); // date-only report: any row on the day counts as present
       if(!times.length)continue;
       const pp=(punches[id]=punches[id]||{});(pp[a.date]=pp[a.date]||[]).push(...times);n+=times.length}
@@ -1337,8 +1340,10 @@ async function fpStart(files){
         +(felNoDuty.size?`<p class="warn">مفيش جدول مسجل فمتحسبوش: ${short([...felNoDuty])}</p>`:'')
         +(felRes.length?table(['✓','المتدرب','التاريخ','النوع'],felRes.map((r,i)=>[`<input type="checkbox" class="ffk" data-i="${i}" ${r.review?'':'checked'}>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي'])):'<p>مفيش غياب زمالة في الفترة دي ✓</p>'):'')
       +(sids.size||felIds.size?`<label><input type="checkbox" id="fc_sync" checked> حدّثي جدول الغياب الشهري بالنتيجة (بيستبدل أرقام الشهور دي للأطباء المحسوبين)</label>`+btn('حفظ الغياب',save,'p'):'')};
+  const inGuess=cols.find(i=>/^\s*(clock[ _-]?in|check[ _-]?in|وقت الحضور|الحضور|حضور)\s*$/i.test(String(head[i]??''))),
+    outGuess=cols.find(i=>/^\s*(clock[ _-]?out|check[ _-]?out|وقت الانصراف|الانصراف|انصراف)\s*$/i.test(String(head[i]??'')));
   box.innerHTML=`<label><b>غياب مين؟</b><select id="fc_grp"><option value="">اختار المجموعة</option><option value="men">جامعة المنوفية</option><option value="others">الحكومية والخاصة وخارج الجمهورية</option>${canEdit('fel')||PERMS.fp?'<option value="fel">الزمالة</option>':''}</select></label><p>الملف فيه ${rows.length} صف. اختاري الأعمدة (اخترتها تلقائي لو قدرت):</p>
-    <div class="row"><label>رقم البصمة<select id="fc_id">${opts(o,gs(idGuess))}</select></label><label>الاسم (لو موجود في الملف)<select id="fc_nm">${opts(o,gs(nmGuess))}</select></label><label>التاريخ (أو التاريخ والوقت)<select id="fc_dt">${opts(o,gs(dtGuess))}</select></label><label>وقت (لو منفصل)<select id="fc_t1">${opts(o,'')}</select></label><label>وقت تاني (مثلًا الانصراف)<select id="fc_t2">${opts(o,'')}</select></label></div>
+    <div class="row"><label>رقم البصمة<select id="fc_id">${opts(o,gs(idGuess))}</select></label><label>الاسم (لو موجود في الملف)<select id="fc_nm">${opts(o,gs(nmGuess))}</select></label><label>التاريخ (أو التاريخ والوقت)<select id="fc_dt">${opts(o,gs(dtGuess))}</select></label><label>وقت (لو منفصل)<select id="fc_t1">${opts(o,gs(inGuess))}</select></label><label>وقت تاني (مثلًا الانصراف)<select id="fc_t2">${opts(o,gs(outGuess))}</select></label></div>
     <div class="row"><label>من تاريخ (اختياري)<input type="date" id="fc_from"></label><label>إلى تاريخ (اختياري)<input type="date" id="fc_to"></label><label>استبعاد يوم (إجازة رسمية)<input type="date" id="fc_ex"></label>${btn('استبعاد',()=>{const v=$('fc_ex').value;if(v&&!ex.includes(v)){ex.push(v);exBox()}})}</div>
     <div id="fpex"></div><div class="row">${btn('مطابقة الأسماء مع البرنامج',match)}${btn('احسب الغياب',compute,'p')}</div><div id="fpmatch"></div><div id="fpout"></div>`;
 }
