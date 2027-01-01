@@ -539,6 +539,18 @@ function changes(old,s){
   return out.join(' | ');
 }
 // never blocks or breaks a save
+// duty schedules whose intern is no longer in the list: look the name up in the audit log and receipt requests
+async function whoAreOrphans(month){
+  const list=(await all(db.collection('duties').where('month','==',month))).filter(d=>(d.duties||[]).length&&!S.some(s=>s.id===d.sid)),rows=[];
+  for(const d of list){
+    const a=await all(db.collection('audit').where('sid','==',d.sid)),r=await all(db.collection('requests').where('sid','==',d.sid));
+    const name=a.find(x=>x.name)?.name||r.find(x=>x.name)?.name||'مش موجود في السجلات';
+    const log=[...new Set(a.map(x=>x.action+(x.detail?' ('+x.detail.slice(0,60)+')':'')))].slice(0,5).join('، ');
+    rows.push([esc(name),esc(log||'—'),d.duties.map(x=>dmy(x.date)).sort().join('، '),esc(d.sid)]);
+  }
+  $('m').insertAdjacentHTML('beforeend',card('نبطشيات من غير طبيب ('+rows.length+')',rows.length?table(['الاسم','اللي في السجل','تواريخ النبطشيات','الكود'],rows):'<p>مفيش ✓</p>'));
+  $('m').lastElementChild.scrollIntoView();
+}
 function audit(action,s,detail){
   const u=auth.currentUser;if(!u||!(isAdminUid(u.uid)||ROLE==='staff'))return;
   db.collection('audit').add({at:firebase.firestore.FieldValue.serverTimestamp(),by:u.uid,who:u.email||u.uid,action,sid:s.id||'',name:s.name||'',detail:String(detail||'').slice(0,1500)}).catch(e=>console.error('audit',e));
@@ -1538,14 +1550,15 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     const allOver=absOver(sts,month,mon,day).sort((a,b)=>b.excess-a.excess),out=allOver.filter(o=>exc==='1'?o.excess===1:exc==='2'?o.excess===2:exc==='3'?o.excess>=3:true),cn=f=>allOver.filter(f).length;
     rows=out.map(o=>[esc(o.s.name),esc(o.s.fp||'—'),esc(o.s.uni),esc(o.s.phone),stName(o.s),esc(o.label),o.am,o.duty,'<b class="warn">'+(o.am+o.duty)+'</b>',o.limit+(o.n?' ('+o.n+' شهور)':''),'<b class="warn">+'+o.excess+'</b>',btn('فتح',()=>edit(o.s))]);
     foot='<b>إجمالي المتجاوزين: '+allOver.length+' · تجاوز يوم: '+cn(o=>o.excess===1)+' · تجاوز يومين: '+cn(o=>o.excess===2)+' · تجاوز 3 أيام فأكثر: '+cn(o=>o.excess>=3)+'</b><p>الحد المسموح: 4 أيام في روتيشن الشهرين و6 أيام في روتيشن الـ3 شهور (يومان في الشهر). العدد = غياب صباحي + نبطشيات. الشهري لو اتكتب بيتاخد، وإلا بيتحسب من الغياب اليومي. الروتيشن محسوب من أوله لحد آخر الشهر المختار.</p>'}
-  if(kind==='duty'){head=['التاريخ','النوع','الاسم','رقم البصمة','الروتيشن'];rows=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))).flatMap(d=>d.duties.map(x=>{const st=S.find(s=>s.id===d.sid);return[x.date,x.type==='mid'?'ميد':'مبيت',st?.name||'',rotAt(st?.rotations,x.date),st?.fp||'']})).sort().map(([a,b,c,r,f])=>[dmy(a),b,esc(c),esc(f),esc(r)])}
+  if(kind==='duty'){head=['التاريخ','النوع','الاسم','رقم البصمة','الروتيشن'];rows=duties.filter(d=>S.some(s=>s.id===d.sid)&&inUni(S.find(s=>s.id===d.sid))).flatMap(d=>d.duties.map(x=>{const st=S.find(s=>s.id===d.sid);return[x.date,x.type==='mid'?'ميد':'مبيت',st?.name||'',rotAt(st?.rotations,x.date),st?.fp||'']})).sort().map(([a,b,c,r,f])=>[dmy(a),b,esc(c),esc(f),esc(r)])}
   // per-student duty sheet: serial (auto, first column) / student / morning group / duty dates of the chosen month
   if(kind==='dutyst'){const GN={sat:'السبت والأحد والاثنين',tue:'الثلاثاء والأربعاء والخميس'};
-    const recs=duties.filter(d=>inUni(S.find(s=>s.id===d.sid))&&(d.duties||[]).length).map(d=>({st:S.find(s=>s.id===d.sid),d})).sort((a,b)=>(a.st?.name||'').localeCompare(b.st?.name||'','ar'));
+    const recs=duties.filter(d=>S.some(s=>s.id===d.sid)&&inUni(S.find(s=>s.id===d.sid))&&(d.duties||[]).length).map(d=>({st:S.find(s=>s.id===d.sid),d})).sort((a,b)=>(a.st?.name||'').localeCompare(b.st?.name||'','ar'));
     const nm=Math.max(1,...recs.map(r=>r.d.duties.length));   // one column per duty (normally 4)
     head=['اسم الطبيب','رقم البصمة','مجموعة الصباحي',...Array.from({length:nm},(_,i)=>'نبطشية '+(i+1))];
     rows=recs.map(({st,d})=>{const ds=d.duties.slice().sort((a,b)=>a.date.localeCompare(b.date));
       return[esc(st?.name||''),esc(st?.fp||''),GN[d.group]||'—',...Array.from({length:nm},(_,i)=>ds[i]?dmy(ds[i].date)+' ('+(ds[i].type==='mid'?'ميد':'مبيت')+')':'')]})}
+  if(kind==='dutyst'&&ROLE==='admin')foot=btn('مين اللي نبطشياتهم من غير اسم؟',()=>whoAreOrphans(month));
   if(kind==='noduty'){
     // active interns whose training covers the month and who have no duties saved for it
     const has=new Set(duties.filter(d=>(d.duties||[]).length).map(d=>d.sid));
