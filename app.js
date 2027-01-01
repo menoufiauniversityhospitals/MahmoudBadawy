@@ -1210,6 +1210,11 @@ async function fpRows(files){
 // same person? compares the program name with the (often shortened) name stored on the fingerprint machine
 const nameWords=n=>String(n||'').replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ة/g,'ه').replace(/ى/g,'ي').replace(/^\s*(د|دكتور|دكتوره)\s*[\/.]\s*/,'').replace(/(^|\s)(عبد|ابو)\s+/g,'$1$2').toLowerCase().split(/\s+/).filter(Boolean);
 function sameName(a,b){
+  // the machine often drops a middle (or first) name: enough if its words appear, in order, in the program name
+  const p=nameWords(a),q=nameWords(b),[u,v]=p.length<=q.length?[p,q]:[q,p];
+  let at=0,hit=0;for(const w of u){const k=v.findIndex((z,i)=>i>=at&&(z.startsWith(w)||w.startsWith(z))&&Math.min(w.length,z.length)>1);if(k>=0){hit++;at=k+1}}
+  if(hit>=2&&hit>=u.length-1)return true;
+
   const x=nameWords(a).join(''),y=nameWords(b).join('');if(!x||!y)return true;
   const[s,l]=x.length<=y.length?[x,y]:[y,x];
   // smallest edit distance between the short name and any beginning of the long one
