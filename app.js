@@ -1212,14 +1212,17 @@ async function fpStart(files){
   const exBox=()=>{$('fpex').innerHTML=ex.length?'<p>أيام مستبعدة: '+ex.map(d=>dmy(d)+' '+btn('✕',()=>{ex.splice(ex.indexOf(d),1);exBox()},'d')).join(' ')+'</p>':''};
   const nmGuess=cols.find(i=>i!==dtGuess&&i!==idGuess&&/اسم|name/i.test(String(head[i]??'')));
   // compare the file with the program: who is in the program but missing from the file, and who is in the file but unknown to the program
+  const inGrp=s=>{const g=$('fc_grp').value;return g==='men'?catKey(s)==='menoufia':g==='others'?catKey(s)!=='menoufia':false};
   const match=()=>{
+    if(!$('fc_grp').value)return alert('اختار المجموعة الأول.');
+    if($('fc_grp').value==='fel')return alert('المطابقة دي لأطباء الامتياز بس. في الزمالة دوس حساب الغياب على طول.');
     const idc=$('fc_id').value,nmc=$('fc_nm').value;
     if(idc==='')return alert('اختاري عمود رقم البصمة.');
     const inFile=new Map();
     for(const r of rows){const id=fpKey(r[idc]);if(!id)continue;const nm=nmc===''?'':String(r[nmc]??'').trim();if(!inFile.has(id)||(nm&&!inFile.get(id)))inFile.set(id,nm)}
     if(!inFile.size)return alert('مفيش أرقام بصمة في العمود ده. راجعي العمود.');
     const byFp=new Map();S.forEach(s=>{const k=fpKey(s.fp);if(k)byFp.set(k,s)});
-    const act=S.filter(s=>stOf(s)==='active'),noFp=act.filter(s=>!fpKey(s.fp)),missing=act.filter(s=>fpKey(s.fp)&&!inFile.has(fpKey(s.fp)));
+    const act=S.filter(s=>stOf(s)==='active'&&inGrp(s)),noFp=act.filter(s=>!fpKey(s.fp)),missing=act.filter(s=>fpKey(s.fp)&&!inFile.has(fpKey(s.fp)));
     const unknown=[...inFile].filter(([k])=>!byFp.has(k)),other=[...inFile].filter(([k])=>byFp.has(k)&&stOf(byFp.get(k))!=='active');
     const by=(a,b)=>a.name.localeCompare(b.name,'ar');
     $('fpmatch').innerHTML=`<p>أرقام بصمة في الملف: ${inFile.size} · أطباء نشطين في البرنامج: ${act.length}</p>`
@@ -1228,6 +1231,7 @@ async function fpStart(files){
       +(other.length?`<h3>في الملف وفي البرنامج لكن حالتهم مش نشط (${other.length})</h3>`+table(['الاسم','البصمة','الحالة'],other.map(([k])=>byFp.get(k)).sort(by).map(s=>[esc(s.name),esc(s.fp),stName(s)])):'')
       +(noFp.length?`<h3>أطباء نشطين من غير رقم بصمة (${noFp.length})</h3>`+table(['الاسم','الجامعة'],noFp.sort(by).map(s=>[esc(s.name),esc(s.uni)])):'')};
   const compute=async()=>{
+    const grp=$('fc_grp').value;if(!grp)return alert('اختار المجموعة الأول.');
     const idc=$('fc_id').value,dtc=$('fc_dt').value;
     if(idc===''||dtc==='')return alert('اختاري عمود رقم البصمة وعمود التاريخ.');
     const tc=[$('fc_t1').value,$('fc_t2').value].filter(x=>x!=='');
@@ -1243,9 +1247,9 @@ async function fpStart(files){
     if(!from||!to||from>to){$('fpout').innerHTML='<p class="warn">مفيش فترة صالحة للحساب. راجعي أعمدة التاريخ.</p>';return}
     const months=[];for(let m=from.slice(0,7);m<=to.slice(0,7);m=addMonth(m,1))months.push(m);
     const dd={};for(const m of months)(await all(db.collection('duties').where('month','==',m))).forEach(d=>dd[d.sid+'_'+m]=d);
-    const base=active().filter(s=>stOf(s)==='active'),skipped=active().length-base.length;
+    const mine=active().filter(inGrp),base=mine.filter(s=>stOf(s)==='active'),skipped=mine.length-base.length;
     const result=[],sids=new Set(),computed=new Set(),noFp=[],noPunch=[],noDuty=new Set();
-    const doFel=canEdit('fel')||!!PERMS.fp,fel=doFel?await all(db.collection('fellows')):[];
+    const doFel=grp==='fel'&&(canEdit('fel')||!!PERMS.fp),fel=doFel?await all(db.collection('fellows')):[];
     const felRes=[],felIds=new Set(),felNone=[],felNoDuty=new Set(),fdd={};
     if(doFel)for(const m of months)(await all(db.collection('fellowDuties').where('month','==',m))).forEach(d=>fdd[d.sid+'_'+m]=d);
     for(const f of fel){const key=fpKey(f.fp),lo=f.start&&f.start>from?f.start:from,hi=f.end&&f.end<to?f.end:to;if(lo>hi)continue;
@@ -1306,15 +1310,15 @@ async function fpStart(files){
       alert('تم الحفظ ✓');await(PERMS.fp?fpPage():absences(months[months.length-1]))};
     const sum={};const sure=result.filter(r=>!r.review),doubt=result.filter(r=>r.review);
     sure.forEach(r=>{(sum[r.sid]=sum[r.sid]||{name:r.name,am:0,duty:0})[r.kind==='duty'?'duty':'am']++});
-    $('fpout').innerHTML=`<p>الفترة: ${dmy(from)} ← ${dmy(to)} · بصمات مقروءة: ${n} · أطباء محسوبين: ${sids.size}</p>`+warns
-      +(sure.length?'<h3>ملخص</h3>'+table(['الطبيب','غياب صباحي','غياب نبطشيات'],Object.values(sum).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>[esc(x.name),x.am,x.duty])):'<p>مفيش غياب مؤكد في الفترة دي ✓</p>')
-      +[[sure,'الغياب: مفيش بصمة (شيل العلامة من أي يوم مش غياب)'],[doubt,'للمراجعة: بصمة ناقصة أو برة الميعاد (علّم على اللي تعتبره غياب)']].map(([l,h])=>l.length?'<h3>'+h+' ('+l.length+')</h3>'+table(['✓','الطبيب','التاريخ','النوع','البصمات'],l.map(r=>[`<input type="checkbox" class="fck" data-i="${result.indexOf(r)}" ${r.review?'':'checked'}>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي',esc(r.note||'—')])):'').join('')
+    $('fpout').innerHTML=`<p>الفترة: ${dmy(from)} ← ${dmy(to)} · بصمات مقروءة: ${n} · محسوبين: ${sids.size+felIds.size}</p>`+warns
+      +(grp==='fel'?'':(sure.length?'<h3>ملخص</h3>'+table(['الطبيب','غياب صباحي','غياب نبطشيات'],Object.values(sum).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>[esc(x.name),x.am,x.duty])):'<p>مفيش غياب مؤكد في الفترة دي ✓</p>')
+      +[[sure,'الغياب: مفيش بصمة (شيل العلامة من أي يوم مش غياب)'],[doubt,'للمراجعة: بصمة ناقصة أو برة الميعاد (علّم على اللي تعتبره غياب)']].map(([l,h])=>l.length?'<h3>'+h+' ('+l.length+')</h3>'+table(['✓','الطبيب','التاريخ','النوع','البصمات'],l.map(r=>[`<input type="checkbox" class="fck" data-i="${result.indexOf(r)}" ${r.review?'':'checked'}>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي',esc(r.note||'—')])):'').join(''))
       +(doFel&&fel.length?`<h3>الزمالة (${felIds.size} متدرب محسوب)</h3>`
         +(felNone.length?`<p class="warn">مفيش لهم أي بصمة في الملف فمتحسبوش، راجعهم: ${short(felNone)}</p>`:'')
         +(felNoDuty.size?`<p class="warn">مفيش جدول مسجل فمتحسبوش: ${short([...felNoDuty])}</p>`:'')
         +(felRes.length?table(['✓','المتدرب','التاريخ','النوع'],felRes.map((r,i)=>[`<input type="checkbox" class="ffk" data-i="${i}" checked>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي'])):'<p>مفيش غياب زمالة في الفترة دي ✓</p>'):'')
       +(sids.size||felIds.size?`<label><input type="checkbox" id="fc_sync" checked> حدّثي جدول الغياب الشهري بالنتيجة (بيستبدل أرقام الشهور دي للأطباء المحسوبين)</label>`+btn('حفظ الغياب',save,'p'):'')};
-  box.innerHTML=`<p>الملف فيه ${rows.length} صف. اختاري الأعمدة (اخترتها تلقائي لو قدرت):</p>
+  box.innerHTML=`<label><b>غياب مين؟</b><select id="fc_grp"><option value="">اختار المجموعة</option><option value="men">جامعة المنوفية</option><option value="others">الحكومية والخاصة وخارج الجمهورية</option>${canEdit('fel')||PERMS.fp?'<option value="fel">الزمالة</option>':''}</select></label><p>الملف فيه ${rows.length} صف. اختاري الأعمدة (اخترتها تلقائي لو قدرت):</p>
     <div class="row"><label>رقم البصمة<select id="fc_id">${opts(o,gs(idGuess))}</select></label><label>الاسم (لو موجود في الملف)<select id="fc_nm">${opts(o,gs(nmGuess))}</select></label><label>التاريخ (أو التاريخ والوقت)<select id="fc_dt">${opts(o,gs(dtGuess))}</select></label><label>وقت (لو منفصل)<select id="fc_t1">${opts(o,'')}</select></label><label>وقت تاني (مثلًا الانصراف)<select id="fc_t2">${opts(o,'')}</select></label></div>
     <div class="row"><label>من تاريخ (اختياري)<input type="date" id="fc_from"></label><label>إلى تاريخ (اختياري)<input type="date" id="fc_to"></label><label>استبعاد يوم (إجازة رسمية)<input type="date" id="fc_ex"></label>${btn('استبعاد',()=>{const v=$('fc_ex').value;if(v&&!ex.includes(v)){ex.push(v);exBox()}})}</div>
     <div id="fpex"></div><div class="row">${btn('مطابقة الأسماء مع البرنامج',match)}${btn('احسب الغياب',compute,'p')}</div><div id="fpmatch"></div><div id="fpout"></div>`;
