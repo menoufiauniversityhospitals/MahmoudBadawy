@@ -539,16 +539,29 @@ function changes(old,s){
   return out.join(' | ');
 }
 // never blocks or breaks a save
+// deletes the duty schedules (all months) of codes that have no intern record; checked again on the server first
+async function deleteOrphans(ids,month){
+  if(!confirm('هيتمسح كل جداول النبطشيات (كل الشهور) لـ '+ids.length+' كود ملوش طبيب. المسح نهائي. تكمل؟'))return;
+  let n=0;
+  for(const sid of ids){
+    if(await one('students',sid))continue;
+    for(const d of await all(db.collection('duties').where('sid','==',sid))){await db.collection('duties').doc(d.id).delete();n++}
+    audit('مسح نبطشيات من غير طبيب',{id:sid},sid);
+  }
+  alert('اتمسح '+n+' جدول ✓');await report('dutyst',month);
+}
 // duty schedules whose intern is no longer in the list: look the name up in the audit log and receipt requests
 async function whoAreOrphans(month){
-  const list=(await all(db.collection('duties').where('month','==',month))).filter(d=>(d.duties||[]).length&&!S.some(s=>s.id===d.sid)),rows=[];
+  const list=(await all(db.collection('duties').where('month','==',month))).filter(d=>(d.duties||[]).length&&!S.some(s=>s.id===d.sid)),rows=[],unknown=[];
   for(const d of list){
     const a=await all(db.collection('audit').where('sid','==',d.sid)),r=await all(db.collection('requests').where('sid','==',d.sid));
     const name=a.find(x=>x.name)?.name||r.find(x=>x.name)?.name||'مش موجود في السجلات';
     const log=[...new Set(a.map(x=>x.action+(x.detail?' ('+x.detail.slice(0,60)+')':'')))].slice(0,5).join('، ');
+    if(!a.some(x=>x.name)&&!r.some(x=>x.name))unknown.push(d.sid);
     rows.push([esc(name),esc(log||'—'),d.duties.map(x=>dmy(x.date)).sort().join('، '),esc(d.sid)]);
   }
-  $('m').insertAdjacentHTML('beforeend',card('نبطشيات من غير طبيب ('+rows.length+')',rows.length?table(['الاسم','اللي في السجل','تواريخ النبطشيات','الكود'],rows):'<p>مفيش ✓</p>'));
+  $('m').insertAdjacentHTML('beforeend',card('نبطشيات من غير طبيب ('+rows.length+')',(rows.length?table(['الاسم','اللي في السجل','تواريخ النبطشيات','الكود'],rows):'<p>مفيش ✓</p>')
+    +(unknown.length?'<div class="row noprint">'+btn('🗑 مسح نبطشيات اللي مش موجودين في السجلات ('+unknown.length+')',()=>deleteOrphans(unknown,month),'d')+'</div>':'')));
   $('m').lastElementChild.scrollIntoView();
 }
 function audit(action,s,detail){
@@ -619,7 +632,7 @@ function home(){
 .hm-s{background:#fff;color:#14262b;border:1px solid #d5e0e3;border-radius:12px;padding:12px;margin-bottom:12px}.hm-s h2{margin:0 0 8px;font-size:16px}
 .hm-s .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}`;document.head.appendChild(st)}
   const stat=([l,n,f,c])=>btn(l+'<b>'+n+'</b>',f,c);
-  page('home',()=>`<div class="hm-g noprint">${[['أطباء الامتياز النشطين',activeOnly().length,()=>students(),''],['لم يسددوا هذا الشهر',unpaid(thisMonth()).length,()=>report('unpaid'),'w'],['إيصالات مستنية',R.length,requests,'w'],['طلبات تسجيل جديدة',REGN,registrations,'w'],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended'),'r'],['تدريبهم هيخلص خلال 30 يوم',endingSoon().length,()=>report('ending'),''],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'}),'r'],['نبطشيات الشهر الجديد',nextMonth(),dutiesPage,'']].map(stat).join('')}</div>
+  page('home',()=>`<div class="hm-g noprint">${[['أطباء الامتياز النشطين',activeOnly().length,()=>students(),''],['لم يسددوا هذا الشهر — الحكومي',unpaid(thisMonth()).filter(s=>catHas('gov',s)).length,()=>{RCAT='gov';return report('unpaid')},'w'],['لم يسددوا هذا الشهر — الباقي',unpaid(thisMonth()).filter(s=>catHas('rest',s)).length,()=>{RCAT='rest';return report('unpaid')},'w'],['إيصالات مستنية',R.length,requests,'w'],['طلبات تسجيل جديدة',REGN,registrations,'w'],['انتهى تدريبهم بدون إخلاء',ended().length,()=>students('ended'),'r'],['تدريبهم هيخلص خلال 30 يوم',endingSoon().length,()=>report('ending'),''],['أطباء بدون رقم بصمة',activeOnly().filter(noFp).length,()=>students(undefined,{mi:'nofp'}),'r'],['نبطشيات الشهر الجديد',nextMonth(),dutiesPage,'']].map(stat).join('')}</div>
 <div class="hm-s noprint"><h2>شغل يومي</h2><div class="row">${btn('＋ تسجيل طبيب جديد',newDoctor,'p')}${ROLE==='admin'?btn('📥 استيراد الغياب',()=>absences()):''}${btn('📄 شهادات وإفادات',()=>papersPage(),'p')}${btn('👥 منسقي الروتيشنات',coordinatorsPage)}</div></div>`
   +(S.length?'':card('البداية','<p>مفيش أطباء لسه. دوس "＋ تسجيل طبيب جديد" أو استقبل طلبات التسجيل من الدكاترة.</p>')));
   homeExtra();
@@ -644,11 +657,12 @@ const autoCat=u=>{const t=String(u||'').replace(/[أإآ]/g,'ا').replace(/ى/g,
 const FCATS=[['menoufia','جامعة المنوفية'],['gov','الجامعات الحكومية'],['private','الجامعات الخاصة'],['out','خارج الجمهورية'],['other','غير مصنف']];
 const uniCat=u=>{const c=catOf(u);return c==='ahlia'?'private':c};
 const catKey=s=>isGov(s)?'gov':uniCat(s.uni);
-const catLabel=k=>(FCATS.find(x=>x[0]===k)||[,''])[1];
+const catLabel=k=>k==='rest'?'غير الحكومية':(FCATS.find(x=>x[0]===k)||[,''])[1];
+const catHas=(k,s)=>k==='rest'?catKey(s)!=='gov':catKey(s)===k;   // rest = everyone except government
 const GOV_UNIS=['القاهرة','عين شمس','الاسكندرية','الازهر','بنها','طنطا','المنصورة','الزقازيق','السويس','الفيوم'].map(x=>'جامعة '+x);
 const catUnis=(k,list)=>[...new Set([...(k==='gov'?GOV_UNIS:k==='menoufia'?['جامعة المنوفية']:[]),...list])].filter(u=>u&&uniCat(u)===k);
 let RCAT='',RLOCK=false;   // category chosen in the reports page
-const inCat=s=>!RCAT||(!!s&&catKey(s)===RCAT);
+const inCat=s=>!RCAT||(!!s&&catHas(RCAT,s));
 // first question of any new registration: which section
 function newDoctor(){
   track('newdoc',newDoctor);
@@ -657,7 +671,7 @@ function newDoctor(){
     +(mine?FCATS.filter(([k])=>k!=='other').map(([k,l])=>btn(l,()=>edit(null,{_cat:k}),'p')).join(''):'')
     +(ROLE==='admin'||PERMS.fel?btn('الزمالة',()=>fellowEdit(null),'p'):'')+'</div>'));
 }
-const uniOpts=(sel,cat)=>opts([['','كل الجامعات'],...[...new Set((cat?S.filter(x=>catKey(x)===cat):S).map(s=>s.uni).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'))],sel);
+const uniOpts=(sel,cat)=>opts([['','كل الجامعات'],...[...new Set((cat?S.filter(x=>catHas(cat,x)):S).map(s=>s.uni).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'))],sel);
 const curRot=s=>{const t=today(),r=(s.rotations||[]).find(r=>r.start&&r.end&&r.start<=t&&t<=r.end);return r?esc(r.name):'—'};
 /* ---------- certificate: the official form (A4 portrait). Extra data lives in s.cert; every line is editable before printing ---------- */
 const CERT_CSS=`#certov{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100;background:#e5e7eb;overflow:auto;padding:10px;font-family:Cairo,Tahoma,Arial,sans-serif;direction:rtl}
@@ -1471,7 +1485,7 @@ function payData(kind,month,uni){
     .sort((a,b)=>(a.s.uni||'').localeCompare(b.s.uni||'','ar')||a.rot.localeCompare(b.rot,'ar')||(a.s.name||'').localeCompare(b.s.name||'','ar'));
   const rots={};list.forEach(x=>rots[x.rot]=(rots[x.rot]||0)+1);
   const total=paid.reduce((a,s)=>a+(+s.pays[month].amount||0),0),all_=paid.length+not.length;
-  return{kind,month,uni,list,rots,total,paid:paid.length,not:not.length,pct:all_?Math.round(paid.length/all_*100):0,
+  return{kind,month,uni,cat:RCAT,list,rots,total,paid:paid.length,not:not.length,pct:all_?Math.round(paid.length/all_*100):0,
     title:kind==='paid'?'تقرير المسددين':'تقرير غير المسددين',
     sub:'إيصالات شهر '+monthName(month)+' · '+(uni||catLabel(RCAT)||'كل الجامعات')+' · بتاريخ '+dmy(today())};
 }
@@ -1520,7 +1534,7 @@ async function payExcel(d){
   if(!d.list.length)return alert('مفيش أطباء في التقرير.');
   const buf=await(await buildPayBook(await loadExcelJS(),d)).xlsx.writeBuffer();
   const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-  const a=document.createElement('a');a.href=url;a.download=d.kind+'-'+d.month+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
+  const a=document.createElement('a');a.href=url;a.download=d.kind+(d.cat?'-'+d.cat:'')+'-'+d.month+'.xlsx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
 async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
   track('rep',()=>report(kind,month,uni,status,exc));
@@ -1586,7 +1600,7 @@ async function report(kind='unpaid',month=thisMonth(),uni='',status='',exc=''){
     for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100);if(await notify(part,'تذكير من الإدارة',text)==='fail')failed+=part.length}
     alert(failed?'متبعتش لـ '+failed+' طبيب.':'اتبعت ✓\nبيوصل بس للي مفعلين الإشعارات.')},'p')+'</div>'}
   const pay=kind==='paid'||kind==='unpaid';
-  page(RLOCK?'c_'+RCAT:'rep',()=>card(RLOCK?'تقارير '+catLabel(RCAT):'التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','المسددين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],...(!RCAT||RCAT==='out'?[['outsys','خارج الجمهورية (النظام الجديد والقديم)']]:[]),['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],...(kind==='ending'?[['ending','تدريبهم هيخلص خلال 30 يوم']]:[])],kind)}</select><input type="month" id="rmo" value="${month}"><select id="rc" style="${RLOCK||kind==='outsys'?'display:none':''}">${opts([['','كل الفئات'],...FCATS],RCAT)}</select><select id="ru">${uniOpts(uni,kind==='outsys'?'out':RCAT)}</select>${kind==='outsys'?`<select id="rs">${opts([['','النظامين'],['new','النظام الجديد'],['old','النظام القديم']],status)}</select>`:''}${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='rot'?`<select id="rs">${opts([['','اجتاز ولا لأ'],['yes','اللي اجتاز بس'],['no','اللي متسجلش له اجتياز']],status)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
+  page(RLOCK?'c_'+RCAT:'rep',()=>card(RLOCK?'تقارير '+catLabel(RCAT):'التقارير',`<div class="row noprint"><select id="rk">${opts([['unpaid','غير المسددين'],['paid','المسددين'],['uni','الجامعات والأعداد'],['all','كشف جميع أطباء الامتياز'],...(!RCAT||RCAT==='out'?[['outsys','خارج الجمهورية (النظام الجديد والقديم)']]:[]),['abslimit','تجاوز حد الغياب'],['duty','كشف النبطشيات'],['dutyst','نبطشيات أطباء الامتياز (المجموعة والتواريخ)'],...(kind==='ending'?[['ending','تدريبهم هيخلص خلال 30 يوم']]:[])],kind)}</select><input type="month" id="rmo" value="${month}"><select id="rc" style="${RLOCK||kind==='outsys'?'display:none':''}">${opts([['','كل الفئات'],['rest','غير الحكومية'],...FCATS],RCAT)}</select><select id="ru">${uniOpts(uni,kind==='outsys'?'out':RCAT)}</select>${kind==='outsys'?`<select id="rs">${opts([['','النظامين'],['new','النظام الجديد'],['old','النظام القديم']],status)}</select>`:''}${kind==='rot'?`<select id="rx">${opts([['','كل الروتيشنات'],...rotNames],rotSel)}</select>`:''}${kind==='rot'?`<select id="rs">${opts([['','اجتاز ولا لأ'],['yes','اللي اجتاز بس'],['no','اللي متسجلش له اجتياز']],status)}</select>`:''}${kind==='status'?`<select id="rs">${opts([['','كل الحالات'],...STATUS],status)}</select>`:''}${kind==='abslimit'?`<select id="rx">${opts([['','كل التجاوزات'],['1','تجاوز يوم واحد'],['2','تجاوز يومين'],['3','تجاوز 3 أيام فأكثر']],exc)}</select>`:''}</div>`+(pay?payHtml(payData(kind,month,uni))+foot:`<p>${kind==='never'||kind==='nopw'||kind==='ending'?'حتى '+dmy(today()):month}${uni?' · '+esc(uni):''}${rotSel?' · '+esc(rotSel):''} · العدد: ${rows.length}</p>`+table(head,rows)+foot+exportBar())));
   {const go=()=>report($('rk').value,$('rmo').value,$('ru').value,$('rs')?.value||'',$('rx')?.value||'');$('rk').onchange=$('rmo').onchange=$('ru').onchange=go;$('rc').onchange=()=>{RCAT=$('rc').value;$('ru').value='';go()};if($('rs'))$('rs').onchange=go;if($('rx'))$('rx').onchange=go}
 }
 /* ---------- accounts and import ---------- */
