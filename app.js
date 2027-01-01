@@ -1137,14 +1137,14 @@ async function absences(month=thisMonth()){
   track('abs',()=>absences(month));
   const a=await all(db.collection('absences').where('date','>=',month+'-01').where('date','<=',month+'-31'));
   page('abs',()=>card('تسجيل غياب',`<div class="row"><label>بحث بالاسم أو البصمة<input id="asq" placeholder="اسم أو بصمة"></label><label>الطبيب<select id="as">${opts(active().map(s=>[s.id,s.name+' - '+s.fp]),'')}</select></label><label>التاريخ<input type="date" id="ad" value="${today()}"></label><label><select id="ak"><option value="am">صباحي</option><option value="duty">نبطشية</option></select></label>${btn('تسجيل',async()=>{const s=S.find(x=>x.id===$('as').value),date=$('ad').value,kind=$('ak').value;if(!s||!date)return;const ref=db.collection('absences').doc(s.id+'_'+date+'_'+kind),had=(await ref.get()).exists;await ref.set({sid:s.id,date,kind});if(!had)await bumpMonth(s.id,date,kind,1);absNow();await absences(date.slice(0,7))},'p')}</div>`)
-  +card('حساب الغياب من تقرير البصمة (Excel)','<p>ارفعي تقرير البصمة (xlsx أو xls أو csv) والبرنامج يحسب الغياب الصباحي والنبطشيات من جدول كل طبيب. هتشوفي النتيجة وتراجعيها قبل الحفظ.</p><input type="file" id="fpf" accept=".xlsx,.xls,.csv"><div id="fpbox"></div>')
+  +card('حساب الغياب من تقرير البصمة (Excel)','<p>ارفعي تقرير البصمة (xlsx أو xls أو csv) والبرنامج يحسب الغياب الصباحي والنبطشيات من جدول كل طبيب. هتشوفي النتيجة وتراجعيها قبل الحفظ.</p><input type="file" id="fpf" multiple accept=".xlsx,.xls,.csv"><p>تقدر تختار ملف الصباحي وملف النبطشيات مع بعض.</p><div id="fpbox"></div>')
   +card('تقرير الغياب',`<label class="noprint">الشهر<input type="month" id="mo" value="${month}"></label><label class="noprint">بحث بالاسم أو رقم البصمة<input id="aq" placeholder="اسم أو بصمة"></label><div id="abtbl">`+table(['الطبيب','التاريخ','النوع',''],a.sort((x,y)=>x.date.localeCompare(y.date)).map(x=>[esc(S.find(s=>s.id===x.sid)?.name),dmy(x.date),x.kind==='duty'?'نبطشية':'صباحي',btn('إلغاء',async()=>{await db.collection('absences').doc(x.id).delete();await bumpMonth(x.sid,x.date,x.kind,-1);await absences(month)},'d')]))+'</div>'+exportBar()));
   $('mo').onchange=e=>absences(e.target.value);
   // search by name or fingerprint: filters the absence report rows, and the student list in the register form
   const keys=a.map(x=>{const s=S.find(s=>s.id===x.sid);return((s?.name||'')+' '+(s?.fp||'')).toLowerCase()});
   $('aq').oninput=()=>{const q=digits($('aq').value).toLowerCase();let n=0;document.querySelectorAll('#abtbl tbody tr').forEach((tr,i)=>{const show=!q||(keys[i]||'').includes(q);tr.style.display=show?'':'none';const c=tr.querySelector('td.sn');if(c&&show)c.textContent=++n})};
   $('asq').oninput=()=>{const q=digits($('asq').value).toLowerCase();$('as').innerHTML=opts(active().filter(s=>!q||(s.name+' '+s.fp).toLowerCase().includes(q)).map(s=>[s.id,s.name+' - '+s.fp]),'')};
-  $('fpf').onchange=e=>{const f=e.target.files[0];if(f)fpStart(f)};
+  $('fpf').onchange=e=>{const f=[...e.target.files];if(f.length)fpStart(f)};
 }
 /* ---------- fingerprint report -> absences ---------- */
 // rules that turn punches into absences (minutes from midnight); change here if the timings change
@@ -1164,11 +1164,39 @@ const parseDT=v=>{
   if(date&&+date.slice(0,4)<1950)date=null; // time-only cells come out as 1899-12-30
   if(m=t.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(am|pm|ص|م)?/i)){let h=+m[1];const ap=(m[3]||'').toLowerCase();if((ap==='pm'||ap==='م')&&h<12)h+=12;if((ap==='am'||ap==='ص')&&h===12)h=0;mins=h*60+ +m[2]}
   return date||mins!=null?{date,mins}:null};
-async function fpStart(file){
+// intern shift windows (minutes from midnight): [check-in], [check-out]; the night check-out is on the next day
+const SHIFT={am:{in:[480,600],out:[840,960]},mid:{in:[750,840],out:[1080,1170]},night:{in:[1080,1170],out:[420,540]}};
+const hm=x=>pad(Math.floor(x/60))+':'+pad(x%60);
+// null = present; otherwise review=false when there is no punch at all (absent), true when one is missing or out of time
+function shiftCheck(kind,d,pun){
+  const t=pun[d]||[],nx=pun[addDay(d,1)]||[],night=kind==='night';
+  if(t.includes(null))return null;
+  const has=(a,[lo,hi])=>a.some(x=>x!=null&&x>=lo&&x<=hi);
+  if(has(t,SHIFT[kind].in)&&has(night?nx:t,SHIFT[kind].out))return null;
+  const day=t.filter(x=>night?x>=960:kind==='mid'?x>=600&&x<=1260:x<1020),next=night?nx.filter(x=>x!=null&&x<=600):[];
+  const list=a=>[...new Set(a)].sort((x,y)=>x-y).map(hm).join(' ، ');
+  return{review:!!(day.length+next.length),note:[list(day),next.length?'تاني يوم: '+list(next):''].filter(Boolean).join(' | ')};
+}
+// several reports (morning + duties) become one list of rows; later files are re-ordered by their column titles
+async function fpRows(files){
+  const X=await loadXLSX(),head=r=>r.findIndex(x=>x.filter(c=>String(c).trim()).length>=2),clean=c=>String(c).trim();
+  let all_=[],first=null;
+  for(const file of files){
+    const wb=X.read(await file.arrayBuffer(),{type:'array',cellDates:true});let rows=[];
+    wb.SheetNames.forEach(n=>{rows=rows.concat(X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:'',dateNF:'yyyy-mm-dd hh:mm:ss'}))});
+    const h=head(rows);if(h<0)continue;
+    const names=rows[h].map(clean);
+    if(!first){first=names;all_=rows;continue}
+    const map=first.map(n=>n?names.indexOf(n):-1);
+    if(first.some((n,i)=>n&&map[i]<0))throw new Error('عناوين الأعمدة في «'+file.name+'» مختلفة عن الملف الأول. خلي العناوين متطابقة في الملفين.');
+    all_=all_.concat(rows.slice(h+1).filter(r=>r.map(clean).join()!==names.join()).map(r=>map.map(i=>i<0?'':r[i])));
+  }
+  return all_;
+}
+async function fpStart(files){
   const box=$('fpbox');box.innerHTML='<p>جاري قراءة الملف…</p>';
   let rows=[];
-  try{const X=await loadXLSX(),wb=X.read(await file.arrayBuffer(),{type:'array',cellDates:true});
-    wb.SheetNames.forEach(n=>{rows=rows.concat(X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:'',dateNF:'yyyy-mm-dd hh:mm:ss'}))});
+  try{rows=await fpRows(files);
   }catch(x){console.error(x);box.innerHTML='<p class="warn">تعذر قراءة الملف: '+esc(x.message||x)+'</p>';return}
   rows=rows.filter(r=>r.some(c=>String(c).trim()));
   const ncol=rows.reduce((a,r)=>Math.max(a,r.length),0);
@@ -1241,12 +1269,10 @@ async function fpStart(file){
         computed.add(s.id+'|'+m);
         if(ex.includes(d))continue;
         const w=new Date(d+'T12:00:00').getDay();
-        if((AM_DAYS[du.group]||[]).includes(w)&&!(pun[d]||[]).some(t=>t==null||t<FP.amLatest))result.push({sid:s.id,name:s.name,date:d,kind:'am'})}
+        const c=(AM_DAYS[du.group]||[]).includes(w)&&shiftCheck('am',d,pun);if(c)result.push({sid:s.id,name:s.name,date:d,kind:'am',...c})}
       for(const mo of months){const du=dd[s.id+'_'+mo];if(!du)continue;
         for(const x of du.duties||[]){if(x.date<lo||x.date>hi||ex.includes(x.date)||!inPeriod(s,x.date))continue;
-          const ts=pun[x.date]||[],nx=pun[addDay(x.date,1)]||[];
-          const ok=x.type==='mid'?ts.some(t=>t==null||(t>=FP.midFrom&&t<=FP.midTo)):ts.some(t=>t==null||t>=FP.nightFrom)||nx.some(t=>t!=null&&t<=FP.nightNextTo);
-          if(!ok)result.push({sid:s.id,name:s.name,date:x.date,kind:'duty'})}}}
+          const c=shiftCheck(x.type==='mid'?'mid':'night',x.date,pun);if(c)result.push({sid:s.id,name:s.name,date:x.date,kind:'duty',...c})}}}
     result.sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.date.localeCompare(b.date)||a.kind.localeCompare(b.kind));
     const known=new Set([...S,...fel].map(s=>fpKey(s.fp)).filter(Boolean)),unk=Object.keys(punches).filter(k=>!known.has(k));
     const short=a=>esc(a.slice(0,12).join('، '))+(a.length>12?' …':'');
@@ -1278,10 +1304,11 @@ async function fpStart(file){
       for(let i=0;i<ops.length;i+=400){const b=db.batch();ops.slice(i,i+400).forEach(o=>o.del?b.delete(o.ref):b.set(o.ref,o.data));await b.commit()}
       absNow();
       alert('تم الحفظ ✓');await(PERMS.fp?fpPage():absences(months[months.length-1]))};
-    const sum={};result.forEach(r=>{(sum[r.sid]=sum[r.sid]||{name:r.name,am:0,duty:0})[r.kind==='duty'?'duty':'am']++});
+    const sum={};const sure=result.filter(r=>!r.review),doubt=result.filter(r=>r.review);
+    sure.forEach(r=>{(sum[r.sid]=sum[r.sid]||{name:r.name,am:0,duty:0})[r.kind==='duty'?'duty':'am']++});
     $('fpout').innerHTML=`<p>الفترة: ${dmy(from)} ← ${dmy(to)} · بصمات مقروءة: ${n} · أطباء محسوبين: ${sids.size}</p>`+warns
-      +(result.length?'<h3>ملخص</h3>'+table(['الطبيب','غياب صباحي','غياب نبطشيات'],Object.values(sum).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>[esc(x.name),x.am,x.duty]))
-        +'<h3>التفاصيل (شيلي العلامة من أي يوم مش غياب)</h3>'+table(['✓','الطبيب','التاريخ','النوع'],result.map((r,i)=>[`<input type="checkbox" class="fck" data-i="${i}" checked>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي'])):'<p>مفيش غياب في الفترة دي ✓</p>')
+      +(sure.length?'<h3>ملخص</h3>'+table(['الطبيب','غياب صباحي','غياب نبطشيات'],Object.values(sum).sort((a,b)=>a.name.localeCompare(b.name,'ar')).map(x=>[esc(x.name),x.am,x.duty])):'<p>مفيش غياب مؤكد في الفترة دي ✓</p>')
+      +[[sure,'الغياب: مفيش بصمة (شيل العلامة من أي يوم مش غياب)'],[doubt,'للمراجعة: بصمة ناقصة أو برة الميعاد (علّم على اللي تعتبره غياب)']].map(([l,h])=>l.length?'<h3>'+h+' ('+l.length+')</h3>'+table(['✓','الطبيب','التاريخ','النوع','البصمات'],l.map(r=>[`<input type="checkbox" class="fck" data-i="${result.indexOf(r)}" ${r.review?'':'checked'}>`,esc(r.name),dmy(r.date),r.kind==='duty'?'نبطشية':'صباحي',esc(r.note||'—')])):'').join('')
       +(doFel&&fel.length?`<h3>الزمالة (${felIds.size} متدرب محسوب)</h3>`
         +(felNone.length?`<p class="warn">مفيش لهم أي بصمة في الملف فمتحسبوش، راجعهم: ${short(felNone)}</p>`:'')
         +(felNoDuty.size?`<p class="warn">مفيش جدول مسجل فمتحسبوش: ${short([...felNoDuty])}</p>`:'')
