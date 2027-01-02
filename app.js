@@ -956,7 +956,7 @@ async function edit(student,pre,regId){
     alert('بيانات الطبيب اتغيرت من مكان تاني بعد ما فتحت الصفحة، فمحفظتش حاجة عشان متتمسحش.\nافتح الطبيب من جديد وعيد تعديلك.');return true};
   const month=nextMonth();
   const note=student?await one('notes',s.id):null;
-  const mab={},abAll=student?await all(db.collection('absences').where('sid','==',s.id)):[];abAll.filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
+  const mab={},abAll=student?await all(db.collection('absences').where('sid','==',s.id)):[],mdays={};abAll.filter(x=>x.monthly).forEach(x=>mab[x.month]={am:x.am,duty:x.duty});
   const F=[['name','الاسم'],['fp','رقم البصمة'],['phone','الموبايل'],['extra','موبايلات إضافية'],['mail','الإيميل (اختياري)','email'],['address','العنوان'],['start','بداية التدريب','date'],['end','نهاية التدريب','date'],['fee','المبلغ الشهري','number']];
   // the payments table is editable: fold its inputs (data-k = the month a row was drawn with) back into s.pays
   let payConflict='';
@@ -1008,12 +1008,18 @@ async function edit(student,pre,regId){
       msg+=notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث '+(w.length?w.join(' و'):'بياناتك')+'. افتح البرنامج للتفاصيل.'))}
     await rebase();alert(msg);return true};
   const saveAbs=async()=>{
-    read();const b=db.batch(),n=v=>v===''||v==null?null:+v;
+    read();const b=db.batch(),n=v=>v===''||v==null?null:+v,added=[],removed=[];
+    // edited days become dated absence records: new days are added, erased days are deleted
+    for(const key in mdays){const[mo,k]=key.split('_'),want=parseDays(mdays[key]),last=new Date(+mo.slice(0,4),+mo.slice(5),0).getDate();
+      if(want.some(d=>+d<1||+d>last))return alert('فيه يوم مش موجود في شهر '+mo+'.');
+      const old=abAll.filter(x=>x.date&&x.date.startsWith(mo)&&(x.kind==='duty')===(k==='duty'));
+      old.filter(x=>!want.includes(x.date.slice(8))).forEach(x=>{b.delete(db.collection('absences').doc(x.id));removed.push(x)});
+      want.filter(d=>!old.some(x=>x.date.slice(8)===d)).forEach(d=>{const date=mo+'-'+d,id=s.id+'_'+date+'_'+k,rec={sid:s.id,date,kind:k};b.set(db.collection('absences').doc(id),rec);added.push({id,...rec})})}
     for(const m of monthsSoFar(s)){const v=mab[m]||{},am=n(v.am),duty=n(v.duty);
       if([am,duty].some(x=>x!==null&&(!Number.isInteger(x)||x<0)))return alert('الغياب لازم يكون رقم صحيح من صفر فأكثر (شهر '+m+').');
       const ref=db.collection('absences').doc(s.id+'_m_'+m);
       if(am===null&&duty===null)b.delete(ref);else b.set(ref,{sid:s.id,month:m,monthly:true,am:am||0,duty:duty||0})}
-    await b.commit();absNow();alert('تم حفظ الغياب الشهري ✓'+notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث الغياب الشهري. افتح البرنامج للتفاصيل.')))};
+    await b.commit();removed.forEach(x=>abAll.splice(abAll.indexOf(x),1));abAll.push(...added);Object.keys(mdays).forEach(k=>delete mdays[k]);absNow();alert('تم حفظ الغياب الشهري ✓'+notifyMsg(await notify(s.id,'تحديث في بياناتك','قام المسئول بتحديث الغياب الشهري. افتح البرنامج للتفاصيل.')))};
   const toggleSusp=async()=>{
     if(await stale())return;
     const v=!s.suspended;if(v&&!confirm('إيقاف حساب '+s.name+'؟ مش هيقدر يدخل لحد ما تشغليه.'))return;
@@ -1042,6 +1048,8 @@ async function edit(student,pre,regId){
   let spTab=0,drawn=false;
   const decorate=()=>{
     const m=$('m');m.classList.add('sp');
+    m.querySelectorAll('.md').forEach(i=>i.addEventListener('input',()=>{mdays[i.dataset.m+'_'+i.dataset.k]=i.value;
+      const c=m.querySelector(`.ma[data-m="${i.dataset.m}"][data-k="${i.dataset.k}"]`);c.value=parseDays(i.value).length;c.dispatchEvent(new Event('input',{bubbles:true}))}));
     const cards=[...m.querySelectorAll(':scope>.c')];if(!cards.length)return;
     cards.forEach((c,i)=>{const h=c.querySelector('h2')?.textContent||'';c.dataset.t=!i?0:/المدفوعات/.test(h)?2:/الغياب|النبطشيات/.test(h)?3:1});
     const actions=[...m.querySelectorAll(':scope>.row')],bar=document.createElement('div');bar.className='savebar noprint';
@@ -1098,7 +1106,7 @@ async function edit(student,pre,regId){
         s.fee=s.fee||amount/n;
         ms.forEach(x=>{s.pays[x]=n>1?{receipt,date,amount:amount/n,part:n}:{receipt,date,amount}});draw()})}</div><p id="hint"><b></b></p><p>تقدر تعدل الشهر ورقم الوصل والتاريخ والمبلغ مباشرة في الجدول. لو الوصل بيغطي أكتر من شهر، تغيير رقمه أو تاريخه في شهر بيتغير في باقي شهوره. لو مبلغ الإيصال مضاعف لمبلغ الطبيب الشهري بيتسجل تلقائيًا على شهور متتالية. ولو اخترت "أمر دفع" بيتسجل على فترة التدريب كلها بمبلغها كامل. اضغط "حفظ الطبيب" تحت بعد أي تعديل.</p>`)
     +(student&&gov&&abAll.some(x=>x.date)?card('أيام الغياب',tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],[...new Set(abAll.filter(x=>x.date).map(x=>x.date.slice(0,7)))].sort().map(mm=>[mm,...['am','duty'].map(k=>absOf(abAll,mm,k).length+daysLine(absOf(abAll,mm,k)))]))):'')
-    +(student&&!gov?card('الغياب الشهري',(monthsSoFar(s).length?tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??(absOf(abAll,m,'am').length||''))}">${daysLine(absOf(abAll,m,'am'))}`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??(absOf(abAll,m,'duty').length||''))}">${daysLine(absOf(abAll,m,'duty'))}`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطبيب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطبيب الأول عشان الشهور تظهر.</p>')):'')
+    +(student&&!gov?card('الغياب الشهري',(monthsSoFar(s).length?tableNS(['الشهر','غياب صباحي','غياب نبطشيات'],monthsSoFar(s).map(m=>['<b>'+m+'</b>',`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="am" value="${esc(mab[m]?.am??(absOf(abAll,m,'am').length||''))}"><input class="md" inputmode="numeric" placeholder="أيام الغياب، مثال: 6 ، 21" data-m="${m}" data-k="am" value="${esc(mdays[m+'_am']??absOf(abAll,m,'am').join(' ، '))}">`,`<input class="ma" type="number" min="0" step="1" data-m="${m}" data-k="duty" value="${esc(mab[m]?.duty??(absOf(abAll,m,'duty').length||''))}"><input class="md" inputmode="numeric" placeholder="أيام الغياب، مثال: 6 ، 21" data-m="${m}" data-k="duty" value="${esc(mdays[m+'_duty']??absOf(abAll,m,'duty').join(' ، '))}">`]))+btn('حفظ الغياب',saveAbs,'p')+'<p>الطبيب بيشوف الجدول ده في خانة الغياب عنده، وإنت بس اللي تعدل فيه. سيب الخانتين فاضيين لو الشهر لسه متسجلش.</p>':'<p>حدد بداية التدريب واحفظ الطبيب الأول عشان الشهور تظهر.</p>')):'')
     +(student?card('النبطشيات (عرض وتعديل)',`<label>الشهر<input type="month" id="dutym" value="${dmon}"></label><p>اختاري أي شهر (سابق أو حالي أو الجاي) وعدلي، وبعدين اضغطي "حفظ النبطشيات" اللي جوه الكارت ده.</p><div id="dutybox"></div>`):'')
     +`<div class="row">${btn('حفظ الطبيب',save,'p')}${student?btn('✉️ مراسلة الطبيب',()=>window.openChat(s.id)):''}${student?btn('🔔 فحص الإشعارات',async()=>{const m=await notifyStatus([s.id]);if(!m)return alert('الفحص ماشتغلش.\nالسبب: '+lastRelayErr+'\n'+NST_NEEDS);const x=m[s.id]||{on:0,total:0};alert(x.on>0?'الإشعارات مفعلة على '+x.on+' جهاز ✓':x.total>0?'الطبيب فعّل الإشعارات قبل كده، بس جهازه دلوقتي موقوف. لازم يدوس 🔔 تاني ويسمح من إعدادات المتصفح.':'الطبيب لسه مفعلش الإشعارات على أي جهاز.')}):''}${student?btn(s.suspended?'تشغيل الحساب':'إيقاف الحساب',toggleSusp,s.suspended?'p':'d'):''}${student?btn('إعادة ضبط كلمة السر',async()=>{if(await stale())return;const p=await makeAccount(s);if(p){await rebase();alert('كلمة السر المؤقتة للطبيب '+s.name+': '+p)}}):''}${student?btn('حذف الطبيب',async()=>{if(!confirm('حذف '+s.name+' نهائيًا؟'))return;await removeLogin(s);await db.collection('students').doc(s.id).delete();audit('حذف طبيب',s,'بصمة '+(s.fp||''));S=S.filter(x=>x.id!==s.id);students()},'d'):''}</div>`);$('m').classList.add('stp');
     // start date / duration -> end date automatically; for a NEW student the rotations are laid out automatically too (editable afterwards)
@@ -1210,7 +1218,7 @@ function shiftCheck(kind,d,pun,o={}){
   // the file stops before the morning the night shift ends: the check-out cannot be judged
   const cut=night&&!!o.last&&addDay(d,1)>o.last,single=count===1&&!cut;
   const list=a=>[...new Set(a)].sort((x,y)=>x-y).map(hm).join(' ، ');
-  return{review:count>0&&!single,single,note:[single?'بصمة واحدة':'',list(day),next.length?'تاني يوم: '+list(next):'',cut&&count?'الملف مفيهوش تاني يوم':''].filter(Boolean).join(' | ')};
+  return{review:cut&&count>0,single,note:[single?'بصمة واحدة':'',list(day),next.length?'تاني يوم: '+list(next):'',cut&&count?'الملف مفيهوش تاني يوم':''].filter(Boolean).join(' | ')};
 }
 // several reports (morning + duties) become one list of rows; later files are re-ordered by their column titles
 async function fpRows(files){
@@ -1287,11 +1295,14 @@ async function fpStart(files){
     if(idc===''||dtc==='')return alert('اختاري عمود رقم البصمة وعمود التاريخ.');
     const tc=[$('fc_t1').value,$('fc_t2').value].filter(x=>x!=='');
     if(!tc.length&&!rows.some(r=>parseDT(r[dtc])?.mins!=null))return alert('اختار عمود وقت الحضور وعمود وقت الانصراف الأول.');
+    const outs={}; // morning check-outs (Clock Out column), the only proof that a night shift was finished
     const punches={},names={},nmc=$('fc_nm').value;let dmin='',dmax='',bad=0,n=0;
     for(const r of rows){const id=fpKey(r[idc]),v=nmc===''?'':String(r[nmc]??'').trim();if(id&&v)(names[id]=names[id]||new Set()).add(v)}
     for(const r of rows){const id=fpKey(r[idc]);if(!id)continue;const a=parseDT(r[dtc]);if(!a||!a.date){bad++;continue}
       if(!dmin||a.date<dmin)dmin=a.date;if(!dmax||a.date>dmax)dmax=a.date;
       let times=tc.map(i=>parseDT(r[i])?.mins).filter(x=>x!=null);
+      const out=tc.length===2?parseDT(r[tc[1]])?.mins:null;
+      if(out!=null&&out<=600){const day=times.length===2&&times[0]>=16*60&&out<times[0]?addDay(a.date,1):a.date,q=(outs[id]=outs[id]||{});(q[day]=q[day]||[]).push(out)}
       // a night shift is written on one row (in 18:29, out 08:28): the check-out belongs to the next day
       if(tc.length===2&&times.length===2&&times[0]>=16*60&&times[1]<times[0]){const nd=addDay(a.date,1),q=(punches[id]=punches[id]||{});(q[nd]=q[nd]||[]).push(times[1]);times=[times[0]];n++}
       if(!tc.length&&a.mins!=null)times.push(a.mins);
@@ -1333,7 +1344,7 @@ async function fpStart(files){
       for(const mo of months){const du=dd[s.id+'_'+mo];if(!du)continue;
         for(const x of du.duties||[]){if(x.date<lo||x.date>hi||ex.includes(x.date)||!inPeriod(s,x.date))continue;
           const amToday=(AM_DAYS[du.group]||[]).includes(new Date(x.date+'T12:00:00').getDay());
-          const c=shiftCheck(x.type==='mid'?'mid':'night',x.date,pun,{from:amToday?17*60:0,last:dmax});if(c)result.push({sid:s.id,name:s.name,date:x.date,kind:'duty',...c})}}}
+          const c=shiftCheck(x.type==='mid'?'mid':'night',x.date,pun,{from:amToday?17*60:0,last:dmax,outs:tc.length===2?outs[key]||{}:null});if(c)result.push({sid:s.id,name:s.name,date:x.date,kind:'duty',...c})}}}
     result.sort((a,b)=>a.name.localeCompare(b.name,'ar')||a.date.localeCompare(b.date)||a.kind.localeCompare(b.kind));
     const diff=new Map();
     for(const s of [...base.filter(x=>sids.has(x.id)),...fel.filter(x=>felIds.has(x.id))]){const key=fpKey(s.fp),other=[...(names[key]||[])].find(v=>!sameName(s.name,v));if(other)diff.set(s.id,[key,s.name,other])}
@@ -1343,6 +1354,9 @@ async function fpStart(files){
     const short=a=>esc(a.slice(0,12).join('، '))+(a.length>12?' …':'');
     const warns=(nmc===''?'<p class="warn">مفيش عمود اسم مختار، فمقارنة الأسماء ماتعملتش.</p>':'')
       +(diff.size?`<h3>رقم البصمة واحد والاسم مختلف (${diff.size})</h3><p class="warn">راجع الأرقام دي. غيابهم مش متعلم عليه.</p>`+table(['البصمة','الاسم في البرنامج','الاسم في الملف'],[...diff.values()].map(x=>x.map(esc))):'')
+      +(()=>{const late=base.filter(s=>sids.has(s.id)&&s.start>from),no=base.filter(s=>sids.has(s.id)&&!s.start);
+        return(late.length?'<p>استلموا خلال الفترة، وغيابهم محسوب من تاريخ استلامهم: '+late.map(s=>esc(s.name)+' ('+dmy(s.start)+')').join('، ')+'</p>':'')
+          +(no.length?'<p class="warn">مالهمش تاريخ استلام، فاتحسبوا من أول الفترة: '+no.map(s=>esc(s.name)).join('، ')+'</p>':'')})()
       +(bad?`<p class="warn">${bad} صف تاريخه مش مفهوم وتم تجاهله.</p>`:'')
       +(unk.length?`<p class="warn">${unk.length} رقم بصمة في الملف مش مربوط بأي طبيب: ${short(unk)}</p>`:'')
       +(noFp.length?`<p class="warn">أطباء من غير رقم بصمة (متحسبوش): ${short(noFp)}</p>`:'')
@@ -1431,6 +1445,7 @@ const ABS_PER_MONTH=2;
 // monthly = the monthly absence docs {sid,month,am,duty}; daily = the dated absence docs {sid,date,kind}
 // the days of one month's dated absences of one kind ('am' or 'duty')
 const absOf=(list,month,k)=>list.filter(x=>x.date&&x.date.startsWith(month)&&(x.kind==='duty')===(k==='duty')).map(x=>x.date.slice(8)).sort();
+const parseDays=v=>[...new Set((digits(v).match(/\d+/g)||[]).map(Number))].sort((a,b)=>a-b).map(x=>String(x).padStart(2,'0'));
 const daysLine=d=>d.length?'<div style="font-size:13px;margin-top:4px">أيام: '+d.join(' ، ')+'</div>':'';
 function absRot(students,month,monthly,daily){
   const M={},D={},lastDay=m=>{const[y,x]=m.split('-').map(Number);return m+'-'+pad(new Date(y,x,0).getDate())};
